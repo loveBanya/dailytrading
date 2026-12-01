@@ -32,18 +32,19 @@ import {
   type HlTrader,
 } from "@/lib/hyperliquid/types";
 
-type SubView = "all" | "watch" | "chart" | "board" | "history";
+type SubView = "all" | "watch" | "chart" | "board" | "history" | "copy";
 type ScoreFilter = "all" | "focus" | "watch";
 
 const TRADERS_CACHE_KEY = "traders";
 const HL_PINS_KEY = "dailytrading.hl.pins.v1";
+const HL_COPY_KEY = "dailytrading.hl.copy.v1";
 const ENTRY_HOURS = [6, 24, 72] as const;
 const ENTRY_MIN_NOTIONAL = [0, 10_000, 100_000] as const;
 
-function loadPins(): Set<string> {
+function loadIdSet(key: string): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
-    const raw = localStorage.getItem(HL_PINS_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return new Set();
     const arr = JSON.parse(raw) as unknown;
     if (!Array.isArray(arr)) return new Set();
@@ -53,8 +54,20 @@ function loadPins(): Set<string> {
   }
 }
 
+function loadPins(): Set<string> {
+  return loadIdSet(HL_PINS_KEY);
+}
+
 function persistPins(ids: Set<string>): void {
   localStorage.setItem(HL_PINS_KEY, JSON.stringify([...ids]));
+}
+
+function loadCopyIds(): Set<string> {
+  return loadIdSet(HL_COPY_KEY);
+}
+
+function persistCopyIds(ids: Set<string>): void {
+  localStorage.setItem(HL_COPY_KEY, JSON.stringify([...ids]));
 }
 
 function roundFromCloseEvent(
@@ -167,6 +180,7 @@ export function HlTradersPanel() {
   const [error, setError] = useState<string | null>(null);
   const [migrationHint, setMigrationHint] = useState<string | null>(null);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => new Set());
+  const [copyIds, setCopyIds] = useState<Set<string>>(() => new Set());
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>("all");
   const [watchChart, setWatchChart] = useState<{
     round: HlChartRound;
@@ -180,6 +194,7 @@ export function HlTradersPanel() {
 
   useEffect(() => {
     setPinnedIds(loadPins());
+    setCopyIds(loadCopyIds());
   }, []);
 
   const togglePin = useCallback((id: string) => {
@@ -191,6 +206,49 @@ export function HlTradersPanel() {
       return next;
     });
   }, []);
+
+  const toggleCopy = useCallback((id: string) => {
+    setCopyIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      persistCopyIds(next);
+      return next;
+    });
+  }, []);
+
+  const bobby = useMemo(
+    () =>
+      traders.find(
+        (t) =>
+          (t.label ?? "").toLowerCase().includes("bobbybigsize") ||
+          t.address.toLowerCase() ===
+            "0x7fdafde5cfb5465924316eced2d3715494c517d1"
+      ) ?? null,
+    [traders]
+  );
+
+  const copyTraders = useMemo(
+    () => traders.filter((t) => copyIds.has(t.id)),
+    [traders, copyIds]
+  );
+
+  const copyPositions = useMemo(
+    () =>
+      positions
+        .filter((p) => copyIds.has(p.trader_id))
+        .sort(
+          (a, b) =>
+            Math.abs(Number(b.position_value ?? 0)) -
+            Math.abs(Number(a.position_value ?? 0))
+        ),
+    [positions, copyIds]
+  );
+
+  const copyEntries = useMemo(
+    () => entries.filter((e) => copyIds.has(e.traderId)),
+    [entries, copyIds]
+  );
 
   const [board, setBoard] = useState<HlLeaderboardRow[]>([]);
   const [boardLoading, setBoardLoading] = useState(false);
@@ -398,7 +456,7 @@ export function HlTradersPanel() {
   );
 
   useEffect(() => {
-    if (view !== "all" && view !== "chart") return;
+    if (view !== "all" && view !== "chart" && view !== "copy") return;
     if (traders.length === 0) return;
     // 차트 탭은 캐시·기존 목록이 있으면 재요청하지 않음 (HL 429 완화)
     if (view === "chart" && entries.length > 0) return;
@@ -590,6 +648,7 @@ export function HlTradersPanel() {
       <div className="flex flex-wrap gap-1.5">
         {(
           [
+            ["copy", "카피 지정"],
             ["all", "모아보기"],
             ["chart", "코인 차트"],
             ["watch", "관심·포지션"],
@@ -649,6 +708,189 @@ export function HlTradersPanel() {
 
       {loading && (
         <p className="py-8 text-center text-sm text-zinc-500">불러오는 중…</p>
+      )}
+
+      {!loading && view === "copy" && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-zinc-800 bg-zinc-950/50 px-4 py-3">
+            <p className="text-sm font-medium text-zinc-100">
+              지정 트레이더 카피 워치
+            </p>
+            <p className="mt-1 text-[12px] text-zinc-500">
+              BobbyBigSize처럼 따라갈 월렛만 골라 둡니다. 서버 자동체결은 없고,
+              진입·포지션·알림(설정에서 「카피 지정만」)으로 추적합니다.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {bobby && !copyIds.has(bobby.id) && (
+                <button
+                  type="button"
+                  onClick={() => toggleCopy(bobby.id)}
+                  className="rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-[12px] text-emerald-200"
+                >
+                  BobbyBigSize 카피 지정
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setView("watch")}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-[12px] text-zinc-400"
+              >
+                관심 목록에서 고르기
+              </button>
+            </div>
+          </div>
+
+          {copyTraders.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-500">
+              아직 카피 지정이 없습니다. 관심 트레이더를 추가한 뒤 「카피」를
+              누르세요.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {copyTraders.map((t) => {
+                  const pos = copyPositions.filter((p) => p.trader_id === t.id);
+                  const exp = pos.reduce(
+                    (s, p) => s + Math.abs(Number(p.position_value ?? 0)),
+                    0
+                  );
+                  return (
+                    <div
+                      key={t.id}
+                      className="rounded-xl border border-emerald-900/50 bg-zinc-950/60 px-3 py-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-zinc-100">
+                            {t.label || shortAddr(t.address)}
+                          </p>
+                          <p className="truncate font-mono text-[10px] text-zinc-600">
+                            {shortAddr(t.address)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleCopy(t.id)}
+                          className="shrink-0 rounded border border-emerald-700/50 px-2 py-0.5 text-[11px] text-emerald-300"
+                        >
+                          해제
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[11px] text-zinc-500">
+                        보유 {pos.length} · 노출 {fmtUsdCompact(exp)}
+                        {t.account_value != null
+                          ? ` · 잔고 ${fmtUsdCompact(Number(t.account_value))}`
+                          : ""}
+                      </p>
+                      <div className="mt-2 flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedId(t.id);
+                            setView("watch");
+                          }}
+                          className="flex-1 rounded-lg border border-zinc-700 py-1 text-[11px] text-zinc-400"
+                        >
+                          포지션
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedId(t.id);
+                            setView("history");
+                          }}
+                          className="flex-1 rounded-lg border border-zinc-700 py-1 text-[11px] text-zinc-400"
+                        >
+                          히스토리
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {copyEntries.length > 0 && (
+                <div>
+                  <p className="mb-2 text-sm font-medium text-zinc-200">
+                    카피 대상 최근 진입
+                  </p>
+                  <div className="overflow-hidden rounded-xl border border-zinc-800">
+                    {copyEntries.slice(0, 12).map((e) => (
+                      <div
+                        key={`${e.traderId}-${e.coin}-${e.firstTime}`}
+                        className="flex items-center justify-between gap-2 border-b border-zinc-900/80 px-3 py-2 last:border-0"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm text-zinc-200">
+                            {traderLabel(e.traderId)} · {e.coin}{" "}
+                            <span
+                              className={
+                                e.side === "LONG"
+                                  ? "text-emerald-400"
+                                  : "text-rose-400"
+                              }
+                            >
+                              {e.side === "LONG" ? "롱" : "숏"}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-zinc-600">
+                            {formatKst(new Date(e.firstTime).toISOString())}
+                          </p>
+                        </div>
+                        <p className="shrink-0 text-sm tabular-nums text-zinc-300">
+                          {fmtUsdCompact(e.notional)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {copyPositions.length > 0 && (
+                <div>
+                  <p className="mb-2 text-sm font-medium text-zinc-200">
+                    카피 대상 보유 포지션
+                  </p>
+                  <AllPositionsSummary positions={copyPositions} />
+                </div>
+              )}
+            </>
+          )}
+
+          {traders.length > 0 && (
+            <div>
+              <p className="mb-2 text-sm font-medium text-zinc-200">
+                관심 트레이더에서 지정
+              </p>
+              <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {traders.map((t) => {
+                  const on = copyIds.has(t.id);
+                  return (
+                    <li
+                      key={t.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 px-3 py-2"
+                    >
+                      <span className="truncate text-sm text-zinc-300">
+                        {t.label || shortAddr(t.address)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleCopy(t.id)}
+                        className={`shrink-0 rounded border px-2 py-0.5 text-[11px] ${
+                          on
+                            ? "border-emerald-600/60 text-emerald-300"
+                            : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
+                        }`}
+                      >
+                        {on ? "카피 중" : "카피"}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
       )}
 
       {!loading && view === "all" && (
@@ -771,6 +1013,17 @@ export function HlTradersPanel() {
                       }`}
                     >
                       {pinnedIds.has(selected.id) ? "핀 해제" : "핀 고정"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleCopy(selected.id)}
+                      className={`rounded border px-2 py-0.5 text-[11px] ${
+                        copyIds.has(selected.id)
+                          ? "border-emerald-600/60 text-emerald-300"
+                          : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
+                      }`}
+                    >
+                      {copyIds.has(selected.id) ? "카피 해제" : "카피 지정"}
                     </button>
                   </div>
                   {selected.note ? (

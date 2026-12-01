@@ -13,6 +13,7 @@ export const CLOUD_PREF_KEYS = [
   "dailytrading.riskcalc.v1",
   "dailytrading.calcoins.v1",
   "dailytrading.hl.pins.v1",
+  "dailytrading.hl.copy.v1",
 ] as const;
 
 export type CloudPrefKey = (typeof CLOUD_PREF_KEYS)[number];

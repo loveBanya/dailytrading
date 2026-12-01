@@ -16,12 +16,13 @@ import type { AlarmKind } from "./types";
 export type { AlarmKind } from "./types";
 
 const HL_PINS_KEY = "dailytrading.hl.pins.v1";
+const HL_COPY_KEY = "dailytrading.hl.copy.v1";
 const TRADERS_CACHE_KEY = "traders";
 
-function loadPinnedIds(): Set<string> {
+function loadIdSet(key: string): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
-    const raw = localStorage.getItem(HL_PINS_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return new Set();
     const arr = JSON.parse(raw) as unknown;
     if (!Array.isArray(arr)) return new Set();
@@ -29,6 +30,14 @@ function loadPinnedIds(): Set<string> {
   } catch {
     return new Set();
   }
+}
+
+function loadPinnedIds(): Set<string> {
+  return loadIdSet(HL_PINS_KEY);
+}
+
+function loadCopyIds(): Set<string> {
+  return loadIdSet(HL_COPY_KEY);
 }
 
 function pctDistance(mark: number, target: number): number {
@@ -103,13 +112,16 @@ function filterHlEntries(
     readHlCache<HlTrader[]>(TRADERS_CACHE_KEY)?.data ?? [];
   const byId = new Map(traders.map((t) => [t.id, t]));
 
+  const copies = loadCopyIds();
+
   return entries.filter((e) => {
     if (e.notional < s.hlEntryMinNotional) return false;
     if (e.side === "LONG" && s.hlLongEnabled === false) return false;
     if (e.side === "SHORT" && s.hlShortEnabled === false) return false;
+    if (s.hlCopyOnly && !copies.has(e.traderId)) return false;
     if (s.hlPinnedOnly && !pins.has(e.traderId)) return false;
     if (s.hlFocusOnly) {
-      if (pins.has(e.traderId)) return true;
+      if (pins.has(e.traderId) || copies.has(e.traderId)) return true;
       const t = byId.get(e.traderId);
       if (!t) return false;
       const imp = importanceScore(t, {

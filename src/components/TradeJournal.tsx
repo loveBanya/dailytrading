@@ -35,7 +35,6 @@ import { AlarmSettingsButton } from "./AlarmSettingsButton";
 import { AlarmToastHost } from "./AlarmToastHost";
 import { AlertsPanel } from "./AlertsPanel";
 import { HlTradersPanel } from "./HlTradersPanel";
-import { PaperTradingPanel } from "./PaperTradingPanel";
 import {
   checkHlEntries,
   checkNewTradeFills,
@@ -81,19 +80,19 @@ type Tab =
   | "overview"
   | "market"
   | "mindset"
-  | "paper"
+  | "screener"
   | "alerts"
   | "hl-traders";
-/** 모의투자 탭 안의 화면 */
-type PaperHubView = "desk" | "scan" | "perf";
+/** 스크리너 탭 허브 */
+type ScreenerHubView = "scan" | "perf";
 /** 스크리너(scan) 안에서 고르는 화면 */
 type ScreenerView = "demand-supply" | "screener" | "watch";
 
 const SCREENER_VIEW_KEY = "dailytrading.ui.screener.view.v1";
-const PAPER_HUB_VIEW_KEY = "dailytrading.ui.paper.hub.v1";
+const SCREENER_HUB_VIEW_KEY = "dailytrading.ui.screener.hub.v1";
+const LEGACY_PAPER_HUB_KEY = "dailytrading.ui.paper.hub.v1";
 
-const PAPER_HUB_VIEWS: { id: PaperHubView; label: string }[] = [
-  { id: "desk", label: "모의투자" },
+const SCREENER_HUB_VIEWS: { id: ScreenerHubView; label: string }[] = [
   { id: "scan", label: "스크리너" },
   { id: "perf", label: "스크리너 성과" },
 ];
@@ -115,14 +114,17 @@ function loadScreenerView(): ScreenerView {
   }
 }
 
-function loadPaperHubView(): PaperHubView {
+function loadScreenerHubView(): ScreenerHubView {
   try {
-    const saved = localStorage.getItem(PAPER_HUB_VIEW_KEY);
-    return PAPER_HUB_VIEWS.some((v) => v.id === saved)
-      ? (saved as PaperHubView)
-      : "desk";
+    const saved =
+      localStorage.getItem(SCREENER_HUB_VIEW_KEY) ||
+      localStorage.getItem(LEGACY_PAPER_HUB_KEY);
+    if (saved === "desk") return "scan";
+    return SCREENER_HUB_VIEWS.some((v) => v.id === saved)
+      ? (saved as ScreenerHubView)
+      : "scan";
   } catch {
-    return "desk";
+    return "scan";
   }
 }
 
@@ -131,7 +133,7 @@ const TAB_IDS: Tab[] = [
   "overview",
   "market",
   "mindset",
-  "paper",
+  "screener",
   "alerts",
   "hl-traders",
 ];
@@ -142,23 +144,24 @@ function migrateTab(saved: string): Tab {
   if (saved === "cash" || saved === "live") return "overview";
   if (saved === "posts" || saved === "bookmarks") return "mindset";
   if (
+    saved === "paper" ||
     saved === "demand-supply" ||
     saved === "screener-watch" ||
-    saved === "screener" ||
     saved === "screener-perf"
   ) {
-    return "paper";
+    return "screener";
   }
   return (TAB_IDS as string[]).includes(saved) ? (saved as Tab) : "review";
 }
 
-/** 예전 탭 이름으로 모의투자 허브 / 스크리너 화면을 고른다 */
-function paperHubFromOldTab(saved: string): PaperHubView | null {
+/** 예전 탭 이름으로 스크리너 허브 / 하위 화면을 고른다 */
+function screenerHubFromOldTab(saved: string): ScreenerHubView | null {
   if (saved === "screener-perf") return "perf";
   if (
     saved === "screener" ||
     saved === "demand-supply" ||
-    saved === "screener-watch"
+    saved === "screener-watch" ||
+    saved === "paper"
   ) {
     return "scan";
   }
@@ -184,7 +187,8 @@ function isMissingTable(msg: string | null): boolean {
 export function TradeJournal() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("review");
-  const [paperHubView, setPaperHubView] = useState<PaperHubView>("desk");
+  const [screenerHubView, setScreenerHubView] =
+    useState<ScreenerHubView>("scan");
   const [screenerView, setScreenerView] =
     useState<ScreenerView>("demand-supply");
   const [tabReady, setTabReady] = useState(false);
@@ -257,13 +261,15 @@ export function TradeJournal() {
         "cash",
         "posts",
         "bookmarks",
+        "paper",
         "demand-supply",
         "screener-watch",
-        "screener",
         "screener-perf",
       ]);
       setTab(migrateTab(savedTab));
-      setPaperHubView(paperHubFromOldTab(savedTab) ?? loadPaperHubView());
+      setScreenerHubView(
+        screenerHubFromOldTab(savedTab) ?? loadScreenerHubView()
+      );
       setScreenerView(screenerViewFromOldTab(savedTab) ?? loadScreenerView());
       setOverviewOrder(loadOverviewOrder());
       setGoalPrefs(loadGoalChallenge());
@@ -292,11 +298,11 @@ export function TradeJournal() {
   useEffect(() => {
     if (!tabReady) return;
     try {
-      localStorage.setItem(PAPER_HUB_VIEW_KEY, paperHubView);
+      localStorage.setItem(SCREENER_HUB_VIEW_KEY, screenerHubView);
     } catch {
       /* ignore */
     }
-  }, [paperHubView, tabReady]);
+  }, [screenerHubView, tabReady]);
 
   useEffect(() => {
     if (!tabReady) return;
@@ -355,8 +361,8 @@ export function TradeJournal() {
       return;
     }
     if (target === "screener") {
-      setTab("paper");
-      setPaperHubView("scan");
+      setTab("screener");
+      setScreenerHubView("scan");
       setScreenerView("screener");
       return;
     }
@@ -703,7 +709,7 @@ export function TradeJournal() {
             ["review", "매매 복기"],
             ["overview", "한눈에"],
             ["market", "시장 현황"],
-            ["paper", "모의투자"],
+            ["screener", "스크리너"],
             ["hl-traders", "HL 트레이더"],
             ["alerts", "알림"],
             ["mindset", "마인드·글"],
@@ -921,16 +927,16 @@ export function TradeJournal() {
         </div>
       )}
 
-      {tab === "paper" && (
+      {tab === "screener" && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-1.5">
-            {PAPER_HUB_VIEWS.map((view) => (
+            {SCREENER_HUB_VIEWS.map((view) => (
               <button
                 key={view.id}
                 type="button"
-                onClick={() => setPaperHubView(view.id)}
+                onClick={() => setScreenerHubView(view.id)}
                 className={`rounded-full border px-3.5 py-1.5 text-sm transition ${
-                  paperHubView === view.id
+                  screenerHubView === view.id
                     ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-200"
                     : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
                 }`}
@@ -940,9 +946,7 @@ export function TradeJournal() {
             ))}
           </div>
 
-          {paperHubView === "desk" && <PaperTradingPanel />}
-
-          {paperHubView === "scan" && (
+          {screenerHubView === "scan" && (
             <div className="space-y-4">
               <div className="flex flex-wrap gap-1.5">
                 {SCREENER_VIEWS.map((view) => (
@@ -980,7 +984,7 @@ export function TradeJournal() {
             </div>
           )}
 
-          {paperHubView === "perf" && <ScreenerPerfPanel />}
+          {screenerHubView === "perf" && <ScreenerPerfPanel />}
         </div>
       )}
 

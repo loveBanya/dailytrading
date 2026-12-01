@@ -283,6 +283,18 @@ export function AlarmSettingsButton() {
                     className="size-4 accent-sky-500"
                   />
                 </label>
+                <label className="flex items-center justify-between gap-3 text-zinc-300">
+                  <span>카피 지정만</span>
+                  <input
+                    type="checkbox"
+                    checked={!!s.hlCopyOnly}
+                    disabled={!s.enabled || !s.hlEntryEnabled}
+                    onChange={(e) =>
+                      update({ hlCopyOnly: e.target.checked })
+                    }
+                    className="size-4 accent-emerald-500"
+                  />
+                </label>
                 <div className="flex items-center justify-between gap-3 text-zinc-300">
                   <span>방향</span>
                   <div className="flex gap-3">

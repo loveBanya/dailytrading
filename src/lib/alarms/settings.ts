@@ -28,6 +28,8 @@ export interface AlarmSettings {
   hlEntryMinNotional: number;
   /** 핀 고정 트레이더만 */
   hlPinnedOnly: boolean;
+  /** 카피 지정 트레이더만 */
+  hlCopyOnly: boolean;
   /** 주목 점수(핀 포함)만 */
   hlFocusOnly: boolean;
   /** 롱 진입 알림 */
@@ -61,6 +63,7 @@ export const DEFAULT_ALARM_SETTINGS: AlarmSettings = {
   hlEntryEnabled: true,
   hlEntryMinNotional: 100_000,
   hlPinnedOnly: false,
+  hlCopyOnly: false,
   hlFocusOnly: true,
   hlLongEnabled: true,
   hlShortEnabled: true,

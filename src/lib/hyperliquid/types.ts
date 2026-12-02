@@ -119,6 +119,8 @@ export interface HlFill {
   closedPnl: number;
   fee: number;
   hash: string;
+  /** 체결 직전 포지션 크기(부호 있음). 완전청산 판별용 */
+  startPosition?: number | null;
 }
 
 /** 같은 트레이더·코인·방향의 연속 진입 체결을 하나로 묶은 것 */

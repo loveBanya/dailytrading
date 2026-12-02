@@ -71,3 +71,66 @@ export function formatKst(
   });
 }
 
+/** KST 기준 YYYY-MM-DD (정렬·그룹 키) */
+export function kstDateKey(value: string | number | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+}
+
+/** KST 요일 포함 날짜 라벨 — 예: 12월 2일 (화) */
+export function formatKstDayLabel(value: string | number | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  const today = kstDateKey(Date.now());
+  const key = kstDateKey(d);
+  const base = d.toLocaleDateString("ko-KR", {
+    timeZone: "Asia/Seoul",
+    month: "numeric",
+    day: "numeric",
+    weekday: "short",
+  });
+  if (key === today) return `오늘 · ${base}`;
+  const yest = new Date(Date.now() - 24 * 3600_000);
+  if (key === kstDateKey(yest)) return `어제 · ${base}`;
+  return base;
+}
+
+/** KST 시:분만 — 예: 15:31 */
+export function formatKstClock(value: string | number | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleTimeString("ko-KR", {
+    timeZone: "Asia/Seoul",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+/** 항목을 KST 날짜별 그룹으로 (최신 날짜·시각 순) */
+export function groupByKstDate<T>(
+  items: T[],
+  timeOf: (item: T) => number | string | Date
+): { key: string; label: string; items: T[] }[] {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const key = kstDateKey(timeOf(item));
+    if (!key) continue;
+    const list = map.get(key);
+    if (list) list.push(item);
+    else map.set(key, [item]);
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0))
+    .map(([key, group]) => ({
+      key,
+      label: formatKstDayLabel(key + "T12:00:00+09:00"),
+      items: group.slice().sort((a, b) => {
+        const ta = new Date(timeOf(a)).getTime();
+        const tb = new Date(timeOf(b)).getTime();
+        return tb - ta;
+      }),
+    }));
+}
+

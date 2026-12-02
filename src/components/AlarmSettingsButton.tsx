@@ -284,7 +284,7 @@ export function AlarmSettingsButton() {
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 text-zinc-300">
-                  <span>카피 지정만</span>
+                  <span>지정 진입만</span>
                   <input
                     type="checkbox"
                     checked={!!s.hlCopyOnly}

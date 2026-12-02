@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatKst, formatPnl, formatUsd } from "@/lib/utils/format";
+import {
+  formatKst,
+  formatKstClock,
+  formatPnl,
+  formatUsd,
+  groupByKstDate,
+} from "@/lib/utils/format";
 import {
   HL_ENTRIES_EVENT,
   HL_POLL_HOURS,
@@ -15,10 +21,10 @@ import {
   roundFromPosition,
   type HlChartRound,
 } from "./HlEntryChart";
-import { HlEntryTimeline } from "./HlEntryTimeline";
 import { HlCoinBoardChart } from "./HlCoinBoardChart";
 import { HlBiasPanel } from "./HlBiasPanel";
 import { HlTraderPerfBadge } from "./HlTraderPerfBadge";
+import { HlTraderStylePanel } from "./HlTraderStylePanel";
 import { importanceScore } from "@/lib/hyperliquid/perf";
 import {
   INITIAL_SNAPSHOT_NOTE,
@@ -32,8 +38,9 @@ import {
   type HlTrader,
 } from "@/lib/hyperliquid/types";
 
-type SubView = "all" | "watch" | "chart" | "board" | "history" | "copy";
-type ScoreFilter = "all" | "focus" | "watch";
+type SubView = "all" | "watch" | "chart" | "board" | "history";
+/** 추천도: 주목(65↑·핀) / 관심(40↑) / 참고 */
+type ScoreFilter = "all" | "focus" | "watch" | "low";
 
 const TRADERS_CACHE_KEY = "traders";
 const HL_PINS_KEY = "dailytrading.hl.pins.v1";
@@ -130,6 +137,43 @@ function timeAgo(ms: number): string {
   return `${Math.floor(h / 24)}일 전`;
 }
 
+/** 최근 진입 신선도 뱃지 — 2시간 이내만 표시 */
+function RecentFreshBadge({
+  at,
+  side,
+  compact,
+}: {
+  at: number | null | undefined;
+  side?: "LONG" | "SHORT" | string | null;
+  compact?: boolean;
+}) {
+  if (at == null || !Number.isFinite(at)) return null;
+  const mins = Math.max(0, (Date.now() - at) / 60_000);
+  if (mins > 120) return null;
+  const hot = mins <= 30;
+  const label = mins < 1 ? "방금" : mins < 60 ? `${Math.floor(mins)}분` : "1h+";
+  const sideTone =
+    side === "LONG"
+      ? "border-emerald-500/50 text-emerald-300"
+      : side === "SHORT"
+        ? "border-rose-500/50 text-rose-300"
+        : "border-amber-500/50 text-amber-200";
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 font-medium tabular-nums ${
+        compact ? "text-[9px]" : "text-[10px]"
+      } ${
+        hot
+          ? `bg-amber-500/15 ${sideTone}`
+          : "border-zinc-600/60 bg-zinc-800/80 text-zinc-300"
+      }`}
+      title={formatKst(at)}
+    >
+      {hot ? "NEW" : "최근"} {label}
+    </span>
+  );
+}
+
 const EVENT_LABEL: Record<HlEventType, string> = {
   OPEN: "오픈",
   INCREASE: "증액",
@@ -181,6 +225,7 @@ export function HlTradersPanel() {
   const [migrationHint, setMigrationHint] = useState<string | null>(null);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => new Set());
   const [copyIds, setCopyIds] = useState<Set<string>>(() => new Set());
+  const [copyOnly, setCopyOnly] = useState(false);
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>("all");
   const [watchChart, setWatchChart] = useState<{
     round: HlChartRound;
@@ -217,39 +262,6 @@ export function HlTradersPanel() {
     });
   }, []);
 
-  const bobby = useMemo(
-    () =>
-      traders.find(
-        (t) =>
-          (t.label ?? "").toLowerCase().includes("bobbybigsize") ||
-          t.address.toLowerCase() ===
-            "0x7fdafde5cfb5465924316eced2d3715494c517d1"
-      ) ?? null,
-    [traders]
-  );
-
-  const copyTraders = useMemo(
-    () => traders.filter((t) => copyIds.has(t.id)),
-    [traders, copyIds]
-  );
-
-  const copyPositions = useMemo(
-    () =>
-      positions
-        .filter((p) => copyIds.has(p.trader_id))
-        .sort(
-          (a, b) =>
-            Math.abs(Number(b.position_value ?? 0)) -
-            Math.abs(Number(a.position_value ?? 0))
-        ),
-    [positions, copyIds]
-  );
-
-  const copyEntries = useMemo(
-    () => entries.filter((e) => copyIds.has(e.traderId)),
-    [entries, copyIds]
-  );
-
   const [board, setBoard] = useState<HlLeaderboardRow[]>([]);
   const [boardLoading, setBoardLoading] = useState(false);
 
@@ -265,6 +277,21 @@ export function HlTradersPanel() {
         ? events.filter((e) => e.note !== INITIAL_SNAPSHOT_NOTE)
         : events,
     [events, hideSnapshot]
+  );
+
+  const visibleEventGroups = useMemo(
+    () =>
+      groupByKstDate(
+        visibleEvents
+          .slice()
+          .sort(
+            (a, b) =>
+              new Date(b.observed_at).getTime() -
+              new Date(a.observed_at).getTime()
+          ),
+        (e) => e.observed_at
+      ),
+    [visibleEvents]
   );
 
   const selected = useMemo(
@@ -456,7 +483,7 @@ export function HlTradersPanel() {
   );
 
   useEffect(() => {
-    if (view !== "all" && view !== "chart" && view !== "copy") return;
+    if (view !== "all" && view !== "chart") return;
     if (traders.length === 0) return;
     // 차트 탭은 캐시·기존 목록이 있으면 재요청하지 않음 (HL 429 완화)
     if (view === "chart" && entries.length > 0) return;
@@ -474,6 +501,8 @@ export function HlTradersPanel() {
 
   useEffect(() => {
     if (view === "history") void loadHistory(selectedId);
+    // 관심 상세에서도 성향(보유시간) 계산용 체결 로드
+    if (view === "watch" && selectedId) void loadHistory(selectedId);
   }, [view, selectedId, loadHistory]);
 
   async function handleAdd(e: React.FormEvent) {
@@ -648,7 +677,6 @@ export function HlTradersPanel() {
       <div className="flex flex-wrap gap-1.5">
         {(
           [
-            ["copy", "카피 지정"],
             ["all", "모아보기"],
             ["chart", "코인 차트"],
             ["watch", "관심·포지션"],
@@ -710,189 +738,6 @@ export function HlTradersPanel() {
         <p className="py-8 text-center text-sm text-zinc-500">불러오는 중…</p>
       )}
 
-      {!loading && view === "copy" && (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-zinc-800 bg-zinc-950/50 px-4 py-3">
-            <p className="text-sm font-medium text-zinc-100">
-              지정 트레이더 카피 워치
-            </p>
-            <p className="mt-1 text-[12px] text-zinc-500">
-              BobbyBigSize처럼 따라갈 월렛만 골라 둡니다. 서버 자동체결은 없고,
-              진입·포지션·알림(설정에서 「카피 지정만」)으로 추적합니다.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {bobby && !copyIds.has(bobby.id) && (
-                <button
-                  type="button"
-                  onClick={() => toggleCopy(bobby.id)}
-                  className="rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-[12px] text-emerald-200"
-                >
-                  BobbyBigSize 카피 지정
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setView("watch")}
-                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-[12px] text-zinc-400"
-              >
-                관심 목록에서 고르기
-              </button>
-            </div>
-          </div>
-
-          {copyTraders.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-500">
-              아직 카피 지정이 없습니다. 관심 트레이더를 추가한 뒤 「카피」를
-              누르세요.
-            </p>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {copyTraders.map((t) => {
-                  const pos = copyPositions.filter((p) => p.trader_id === t.id);
-                  const exp = pos.reduce(
-                    (s, p) => s + Math.abs(Number(p.position_value ?? 0)),
-                    0
-                  );
-                  return (
-                    <div
-                      key={t.id}
-                      className="rounded-xl border border-emerald-900/50 bg-zinc-950/60 px-3 py-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-zinc-100">
-                            {t.label || shortAddr(t.address)}
-                          </p>
-                          <p className="truncate font-mono text-[10px] text-zinc-600">
-                            {shortAddr(t.address)}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleCopy(t.id)}
-                          className="shrink-0 rounded border border-emerald-700/50 px-2 py-0.5 text-[11px] text-emerald-300"
-                        >
-                          해제
-                        </button>
-                      </div>
-                      <p className="mt-2 text-[11px] text-zinc-500">
-                        보유 {pos.length} · 노출 {fmtUsdCompact(exp)}
-                        {t.account_value != null
-                          ? ` · 잔고 ${fmtUsdCompact(Number(t.account_value))}`
-                          : ""}
-                      </p>
-                      <div className="mt-2 flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedId(t.id);
-                            setView("watch");
-                          }}
-                          className="flex-1 rounded-lg border border-zinc-700 py-1 text-[11px] text-zinc-400"
-                        >
-                          포지션
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedId(t.id);
-                            setView("history");
-                          }}
-                          className="flex-1 rounded-lg border border-zinc-700 py-1 text-[11px] text-zinc-400"
-                        >
-                          히스토리
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {copyEntries.length > 0 && (
-                <div>
-                  <p className="mb-2 text-sm font-medium text-zinc-200">
-                    카피 대상 최근 진입
-                  </p>
-                  <div className="overflow-hidden rounded-xl border border-zinc-800">
-                    {copyEntries.slice(0, 12).map((e) => (
-                      <div
-                        key={`${e.traderId}-${e.coin}-${e.firstTime}`}
-                        className="flex items-center justify-between gap-2 border-b border-zinc-900/80 px-3 py-2 last:border-0"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm text-zinc-200">
-                            {traderLabel(e.traderId)} · {e.coin}{" "}
-                            <span
-                              className={
-                                e.side === "LONG"
-                                  ? "text-emerald-400"
-                                  : "text-rose-400"
-                              }
-                            >
-                              {e.side === "LONG" ? "롱" : "숏"}
-                            </span>
-                          </p>
-                          <p className="text-[11px] text-zinc-600">
-                            {formatKst(new Date(e.firstTime).toISOString())}
-                          </p>
-                        </div>
-                        <p className="shrink-0 text-sm tabular-nums text-zinc-300">
-                          {fmtUsdCompact(e.notional)}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {copyPositions.length > 0 && (
-                <div>
-                  <p className="mb-2 text-sm font-medium text-zinc-200">
-                    카피 대상 보유 포지션
-                  </p>
-                  <AllPositionsSummary positions={copyPositions} />
-                </div>
-              )}
-            </>
-          )}
-
-          {traders.length > 0 && (
-            <div>
-              <p className="mb-2 text-sm font-medium text-zinc-200">
-                관심 트레이더에서 지정
-              </p>
-              <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {traders.map((t) => {
-                  const on = copyIds.has(t.id);
-                  return (
-                    <li
-                      key={t.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 px-3 py-2"
-                    >
-                      <span className="truncate text-sm text-zinc-300">
-                        {t.label || shortAddr(t.address)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => toggleCopy(t.id)}
-                        className={`shrink-0 rounded border px-2 py-0.5 text-[11px] ${
-                          on
-                            ? "border-emerald-600/60 text-emerald-300"
-                            : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
-                        }`}
-                      >
-                        {on ? "카피 중" : "카피"}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-
       {!loading && view === "all" && (
         <AllTradersView
           traders={traders}
@@ -902,9 +747,13 @@ export function HlTradersPanel() {
           entryHours={entryHours}
           entryMin={entryMin}
           pinnedIds={pinnedIds}
+          copyIds={copyIds}
+          copyOnly={copyOnly}
           scoreFilter={scoreFilter}
           onScoreFilterChange={setScoreFilter}
+          onCopyOnlyChange={setCopyOnly}
           onTogglePin={togglePin}
+          onToggleCopy={toggleCopy}
           onHoursChange={setEntryHours}
           onMinChange={setEntryMin}
           onRefreshEntries={() => void loadEntries(true)}
@@ -1023,9 +872,16 @@ export function HlTradersPanel() {
                           : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
                       }`}
                     >
-                      {copyIds.has(selected.id) ? "카피 해제" : "카피 지정"}
+                      {copyIds.has(selected.id) ? "지정 해제" : "진입 지정"}
                     </button>
                   </div>
+                  {fills.length > 0 ? (
+                    <HlTraderStylePanel fills={fills} />
+                  ) : historyLoading ? (
+                    <p className="text-[11px] text-zinc-600">
+                      성향 분석용 체결 불러오는 중…
+                    </p>
+                  ) : null}
                   {selected.note ? (
                     <p className="text-xs leading-relaxed text-zinc-500">
                       {selected.note}
@@ -1277,6 +1133,10 @@ export function HlTradersPanel() {
                 </div>
               )}
 
+              {selectedId && fills.length > 0 ? (
+                <HlTraderStylePanel fills={fills} />
+              ) : null}
+
               <div>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-medium text-zinc-200">
@@ -1313,138 +1173,154 @@ export function HlTradersPanel() {
                     오픈·증감·청산이 쌓입니다.
                   </p>
                 ) : (
-                  <ul className="max-h-96 space-y-1.5 overflow-y-auto pretty-scroll">
-                    <p className="mb-1 text-[11px] text-zinc-600">
-                      오픈·청산 줄을 누르면 진입·익절 차트가 열립니다.
+                  <div className="max-h-96 space-y-3 overflow-y-auto pretty-scroll">
+                    <p className="text-[11px] text-zinc-600">
+                      한국시간 날짜별 · 오픈·청산 줄을 누르면 차트
                     </p>
-                    {visibleEvents.map((ev) => {
-                      const tr = traders.find((t) => t.id === ev.trader_id);
-                      const chartable =
-                        ev.event_type === "CLOSE" ||
-                        ev.event_type === "OPEN" ||
-                        ev.event_type === "FLIP";
-                      return (
-                        <li key={ev.id}>
-                          <button
-                            type="button"
-                            disabled={!chartable}
-                            onClick={() => {
-                              if (ev.event_type === "CLOSE") {
-                                const round = roundFromCloseEvent(
-                                  ev,
-                                  events,
-                                  tr
-                                );
-                                if (!round) return;
-                                setWatchChart({
-                                  round,
-                                  position: null,
-                                  trader: tr ?? null,
-                                });
-                                return;
-                              }
-                              if (
-                                ev.event_type === "OPEN" ||
-                                ev.event_type === "FLIP"
-                              ) {
-                                const px =
-                                  ev.entry_price != null
-                                    ? Number(ev.entry_price)
-                                    : ev.mark_price != null
-                                      ? Number(ev.mark_price)
-                                      : null;
-                                if (px == null || !(px > 0)) return;
-                                const t = new Date(ev.observed_at).getTime();
-                                const pos =
-                                  positions.find(
-                                    (p) =>
-                                      p.trader_id === ev.trader_id &&
-                                      p.coin === ev.coin &&
-                                      p.side === ev.side
-                                  ) ?? null;
-                                setWatchChart({
-                                  round: {
-                                    coin: ev.coin,
-                                    side: ev.side,
-                                    avgPx: px,
-                                    firstTime: t,
-                                    lastTime: t,
-                                    kind:
+                    {visibleEventGroups.map((g) => (
+                      <div key={g.key}>
+                        <p className="sticky top-0 z-[1] bg-zinc-950/95 py-1 text-[12px] font-medium text-zinc-400 backdrop-blur">
+                          {g.label}
+                          <span className="ml-1.5 text-zinc-600">
+                            {g.items.length}건
+                          </span>
+                        </p>
+                        <ul className="space-y-1.5">
+                          {g.items.map((ev) => {
+                            const tr = traders.find(
+                              (t) => t.id === ev.trader_id
+                            );
+                            const chartable =
+                              ev.event_type === "CLOSE" ||
+                              ev.event_type === "OPEN" ||
+                              ev.event_type === "FLIP";
+                            return (
+                              <li key={ev.id}>
+                                <button
+                                  type="button"
+                                  disabled={!chartable}
+                                  onClick={() => {
+                                    if (ev.event_type === "CLOSE") {
+                                      const round = roundFromCloseEvent(
+                                        ev,
+                                        events,
+                                        tr
+                                      );
+                                      if (!round) return;
+                                      setWatchChart({
+                                        round,
+                                        position: null,
+                                        trader: tr ?? null,
+                                      });
+                                      return;
+                                    }
+                                    if (
+                                      ev.event_type === "OPEN" ||
                                       ev.event_type === "FLIP"
-                                        ? "FLIP"
-                                        : "OPEN",
-                                    label: tr?.label ?? null,
-                                    address: tr?.address,
-                                    liveMarkPx:
-                                      pos?.mark_price != null
-                                        ? Number(pos.mark_price)
-                                        : ev.mark_price != null
-                                          ? Number(ev.mark_price)
-                                          : null,
-                                  },
-                                  position: pos,
-                                  trader: tr ?? null,
-                                });
-                              }
-                            }}
-                            className={`flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded border border-zinc-800/80 bg-zinc-950/30 px-2.5 py-1.5 text-left text-sm ${
-                              chartable
-                                ? "cursor-pointer hover:border-zinc-600 hover:bg-zinc-900/50"
-                                : "opacity-80"
-                            }`}
-                          >
-                            <span className="text-[11px] text-zinc-600">
-                              {formatKst(ev.observed_at)}
-                            </span>
-                            {selectedId == null && (
-                              <span
-                                role="link"
-                                tabIndex={0}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedId(ev.trader_id);
-                                  setView("watch");
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
-                                    e.stopPropagation();
-                                    setSelectedId(ev.trader_id);
-                                    setView("watch");
-                                  }
-                                }}
-                                className="text-xs text-zinc-400 hover:text-emerald-300 hover:underline"
-                              >
-                                {traderLabel(ev.trader_id)}
-                              </span>
-                            )}
-                            <span className="font-medium text-zinc-200">
-                              {ev.coin}
-                            </span>
-                            <span
-                              className={
-                                ev.side === "LONG"
-                                  ? "text-emerald-400"
-                                  : "text-rose-400"
-                              }
-                            >
-                              {ev.side}
-                            </span>
-                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-300">
-                              {EVENT_LABEL[ev.event_type]}
-                            </span>
-                            <span className="tabular-nums text-zinc-500">
-                              {ev.size_before ?? 0} → {ev.size_after ?? 0}
-                            </span>
-                            {ev.note ? (
-                              <span className="text-xs text-zinc-600">
-                                {ev.note}
-                              </span>
-                            ) : null}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                                    ) {
+                                      const px =
+                                        ev.entry_price != null
+                                          ? Number(ev.entry_price)
+                                          : ev.mark_price != null
+                                            ? Number(ev.mark_price)
+                                            : null;
+                                      if (px == null || !(px > 0)) return;
+                                      const t = new Date(
+                                        ev.observed_at
+                                      ).getTime();
+                                      const pos =
+                                        positions.find(
+                                          (p) =>
+                                            p.trader_id === ev.trader_id &&
+                                            p.coin === ev.coin &&
+                                            p.side === ev.side
+                                        ) ?? null;
+                                      setWatchChart({
+                                        round: {
+                                          coin: ev.coin,
+                                          side: ev.side,
+                                          avgPx: px,
+                                          firstTime: t,
+                                          lastTime: t,
+                                          kind:
+                                            ev.event_type === "FLIP"
+                                              ? "FLIP"
+                                              : "OPEN",
+                                          label: tr?.label ?? null,
+                                          address: tr?.address,
+                                          liveMarkPx:
+                                            pos?.mark_price != null
+                                              ? Number(pos.mark_price)
+                                              : ev.mark_price != null
+                                                ? Number(ev.mark_price)
+                                                : null,
+                                        },
+                                        position: pos,
+                                        trader: tr ?? null,
+                                      });
+                                    }
+                                  }}
+                                  className={`flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded border border-zinc-800/80 bg-zinc-950/30 px-2.5 py-1.5 text-left text-sm ${
+                                    chartable
+                                      ? "cursor-pointer hover:border-zinc-600 hover:bg-zinc-900/50"
+                                      : "opacity-80"
+                                  }`}
+                                >
+                                  <span className="tabular-nums text-[11px] text-zinc-500">
+                                    {formatKstClock(ev.observed_at)}
+                                  </span>
+                                  {selectedId == null && (
+                                    <span
+                                      role="link"
+                                      tabIndex={0}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedId(ev.trader_id);
+                                        setView("watch");
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          e.stopPropagation();
+                                          setSelectedId(ev.trader_id);
+                                          setView("watch");
+                                        }
+                                      }}
+                                      className="text-xs text-zinc-400 hover:text-emerald-300 hover:underline"
+                                    >
+                                      {traderLabel(ev.trader_id)}
+                                    </span>
+                                  )}
+                                  <span className="font-medium text-zinc-200">
+                                    {ev.coin}
+                                  </span>
+                                  <span
+                                    className={
+                                      ev.side === "LONG"
+                                        ? "text-emerald-400"
+                                        : "text-rose-400"
+                                    }
+                                  >
+                                    {ev.side}
+                                  </span>
+                                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-300">
+                                    {EVENT_LABEL[ev.event_type]}
+                                  </span>
+                                  <span className="tabular-nums text-zinc-500">
+                                    {ev.size_before ?? 0} → {ev.size_after ?? 0}
+                                  </span>
+                                  {ev.note ? (
+                                    <span className="text-xs text-zinc-600">
+                                      {ev.note}
+                                    </span>
+                                  ) : null}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
 
@@ -1596,9 +1472,13 @@ function AllTradersView({
   entryHours,
   entryMin,
   pinnedIds,
+  copyIds,
+  copyOnly,
   scoreFilter,
   onScoreFilterChange,
+  onCopyOnlyChange,
   onTogglePin,
+  onToggleCopy,
   onHoursChange,
   onMinChange,
   onRefreshEntries,
@@ -1611,9 +1491,13 @@ function AllTradersView({
   entryHours: number;
   entryMin: number;
   pinnedIds: Set<string>;
+  copyIds: Set<string>;
+  copyOnly: boolean;
   scoreFilter: ScoreFilter;
   onScoreFilterChange: (f: ScoreFilter) => void;
+  onCopyOnlyChange: (v: boolean) => void;
   onTogglePin: (id: string) => void;
+  onToggleCopy: (id: string) => void;
   onHoursChange: (h: number) => void;
   onMinChange: (n: number) => void;
   onRefreshEntries: () => void;
@@ -1624,9 +1508,55 @@ function AllTradersView({
     return m;
   }, [traders]);
 
+  const lastEntryByTrader = useMemo(() => {
+    const m = new Map<string, HlRecentEntry>();
+    for (const e of entries) {
+      if (e.notional < entryMin) continue;
+      const cur = m.get(e.traderId);
+      if (!cur || e.lastTime > cur.lastTime) m.set(e.traderId, e);
+    }
+    return m;
+  }, [entries, entryMin]);
+
+  const impByTraderId = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof importanceScore>>();
+    for (const t of traders) {
+      const exposure = positions
+        .filter((p) => p.trader_id === t.id)
+        .reduce((s, p) => s + Math.abs(Number(p.position_value ?? 0)), 0);
+      m.set(
+        t.id,
+        importanceScore(t, {
+          pinned: pinnedIds.has(t.id),
+          hasRecentEntry: lastEntryByTrader.has(t.id),
+          exposureUsd: exposure,
+        })
+      );
+    }
+    return m;
+  }, [traders, positions, pinnedIds, lastEntryByTrader]);
+
+  const matchesScore = useCallback(
+    (traderId: string) => {
+      if (scoreFilter === "all") return true;
+      return (impByTraderId.get(traderId)?.tier ?? "low") === scoreFilter;
+    },
+    [scoreFilter, impByTraderId]
+  );
+
   const visibleEntries = useMemo(
-    () => entries.filter((e) => e.notional >= entryMin),
-    [entries, entryMin]
+    () =>
+      entries
+        .filter((e) => e.notional >= entryMin)
+        .filter((e) => !copyOnly || copyIds.has(e.traderId))
+        .filter((e) => matchesScore(e.traderId))
+        .slice()
+        .sort((a, b) => b.lastTime - a.lastTime),
+    [entries, entryMin, copyOnly, copyIds, matchesScore]
+  );
+  const entryGroups = useMemo(
+    () => groupByKstDate(visibleEntries, (e) => e.lastTime),
+    [visibleEntries]
   );
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const entryKey = (e: HlRecentEntry) =>
@@ -1642,15 +1572,6 @@ function AllTradersView({
           p.side === focusEntry.side
       ) ?? null
     : null;
-
-  const lastEntryByTrader = useMemo(() => {
-    const m = new Map<string, HlRecentEntry>();
-    for (const e of visibleEntries) {
-      const cur = m.get(e.traderId);
-      if (!cur || e.lastTime > cur.lastTime) m.set(e.traderId, e);
-    }
-    return m;
-  }, [visibleEntries]);
 
   const cards = useMemo(() => {
     return traders
@@ -1669,12 +1590,13 @@ function AllTradersView({
           (s, p) => s + Number(p.unrealised_pnl ?? 0),
           0
         );
-        const exposure = longNtl + shortNtl;
-        const imp = importanceScore(t, {
-          pinned: pinnedIds.has(t.id),
-          hasRecentEntry: lastEntryByTrader.has(t.id),
-          exposureUsd: exposure,
-        });
+        const imp =
+          impByTraderId.get(t.id) ??
+          importanceScore(t, {
+            pinned: pinnedIds.has(t.id),
+            hasRecentEntry: lastEntryByTrader.has(t.id),
+            exposureUsd: longNtl + shortNtl,
+          });
         return {
           trader: t,
           list,
@@ -1686,10 +1608,8 @@ function AllTradersView({
         };
       })
       .filter((c) => {
-        if (scoreFilter === "focus") return c.imp.tier === "focus";
-        if (scoreFilter === "watch")
-          return c.imp.tier === "focus" || c.imp.tier === "watch";
-        return true;
+        if (copyOnly && !copyIds.has(c.trader.id)) return false;
+        return matchesScore(c.trader.id);
       })
       .sort((a, b) => {
         if (a.imp.score !== b.imp.score) return b.imp.score - a.imp.score;
@@ -1698,7 +1618,16 @@ function AllTradersView({
         if (ta !== tb) return tb - ta;
         return b.longNtl + b.shortNtl - (a.longNtl + a.shortNtl);
       });
-  }, [traders, positions, lastEntryByTrader, pinnedIds, scoreFilter]);
+  }, [
+    traders,
+    positions,
+    lastEntryByTrader,
+    pinnedIds,
+    copyIds,
+    copyOnly,
+    impByTraderId,
+    matchesScore,
+  ]);
 
   const coinSummary = useMemo(() => {
     const m = new Map<string, { long: number; short: number; traders: Set<string> }>();
@@ -1728,43 +1657,65 @@ function AllTradersView({
     <div className="space-y-5">
       <HlBiasPanel />
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] text-zinc-500">
-          점수 = 실적·규모·최근진입·핀. 65↑ 주목 · 40↑ 관심
-        </p>
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              ["all", "전체"],
-              ["focus", "주목만"],
-              ["watch", "관심↑"],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => onScoreFilterChange(k)}
-              className={`rounded border px-2 py-0.5 text-[11px] ${
-                scoreFilter === k
-                  ? "border-sky-600/60 text-sky-300"
-                  : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div className="rounded-md border border-zinc-800 bg-zinc-950/40 p-3">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-zinc-200">
             최근 진입
             <span className="ml-2 text-xs font-normal text-zinc-500">
               {visibleEntries.length}건 · HL 체결 기준
+              {copyOnly ? ` · 지정 ${copyIds.size}명` : ""}
             </span>
           </h3>
           <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["all", "전체"],
+                ["focus", "주목"],
+                ["watch", "관심"],
+                ["low", "참고"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                title={
+                  k === "focus"
+                    ? "65점↑ 또는 핀"
+                    : k === "watch"
+                      ? "40~64점"
+                      : k === "low"
+                        ? "40점 미만"
+                        : undefined
+                }
+                onClick={() => onScoreFilterChange(k)}
+                className={`rounded border px-2 py-0.5 text-[11px] ${
+                  scoreFilter === k
+                    ? k === "focus"
+                      ? "border-sky-600/60 text-sky-300"
+                      : k === "watch"
+                        ? "border-amber-600/60 text-amber-200"
+                        : k === "low"
+                          ? "border-zinc-500 text-zinc-300"
+                          : "border-emerald-600/60 text-emerald-300"
+                    : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <span className="mx-0.5 h-3 w-px bg-zinc-800" />
+            <button
+              type="button"
+              onClick={() => onCopyOnlyChange(!copyOnly)}
+              className={`rounded border px-2 py-0.5 text-[11px] ${
+                copyOnly
+                  ? "border-emerald-600/60 text-emerald-300"
+                  : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              지정만
+            </button>
+            <span className="mx-0.5 h-3 w-px bg-zinc-800" />
             {ENTRY_HOURS.map((h) => (
               <button
                 key={h}
@@ -1844,118 +1795,132 @@ function AllTradersView({
           </p>
         ) : visibleEntries.length === 0 ? (
           <p className="py-6 text-center text-sm text-zinc-500">
-            조건에 맞는 최근 진입이 없습니다.
+            {copyOnly && copyIds.size === 0
+              ? "지정한 트레이더가 없습니다. 카드에서 「지정+」를 누르세요."
+              : "조건에 맞는 최근 진입이 없습니다."}
           </p>
         ) : (
-          <div className="space-y-4">
-            <HlEntryTimeline
-              entries={visibleEntries}
-              focusKey={focusKey}
-              entryKey={entryKey}
-              onSelect={(e) =>
-                setFocusKey((k) =>
-                  k === entryKey(e) ? null : entryKey(e)
-                )
-              }
-            />
-
-            <details className="group">
-              <summary className="cursor-pointer list-none text-[11px] text-zinc-500 hover:text-zinc-300">
-                목록으로 보기
-                <span className="ml-1 text-zinc-600 group-open:hidden">▾</span>
-                <span className="ml-1 hidden text-zinc-600 group-open:inline">
-                  ▴
-                </span>
-              </summary>
-              <div className="mt-2 max-h-[320px] overflow-auto pretty-scroll">
-                <table className="w-full min-w-[640px] text-left text-sm">
-                  <thead className="sticky top-0 border-b border-zinc-800 bg-zinc-950 text-[11px] uppercase tracking-wide text-zinc-500">
-                    <tr>
-                      <th className="px-2 py-1.5 font-medium">시각</th>
-                      <th className="px-2 py-1.5 font-medium">트레이더</th>
-                      <th className="px-2 py-1.5 font-medium">신뢰</th>
-                      <th className="px-2 py-1.5 font-medium">코인</th>
-                      <th className="px-2 py-1.5 font-medium">방향</th>
-                      <th className="px-2 py-1.5 font-medium">규모</th>
-                      <th className="px-2 py-1.5 font-medium">평균가</th>
-                      <th className="px-2 py-1.5 font-medium">체결</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleEntries.map((e) => (
-                      <tr
-                        key={entryKey(e)}
-                        onClick={() =>
-                          setFocusKey((k) =>
-                            k === entryKey(e) ? null : entryKey(e)
-                          )
-                        }
-                        className={`cursor-pointer border-b border-zinc-900/80 text-zinc-300 hover:bg-zinc-800/40 ${
-                          focusKey === entryKey(e) ? "bg-zinc-800/60" : ""
-                        }`}
-                      >
-                        <td
-                          className="px-2 py-1.5 text-xs text-zinc-500"
-                          title={formatKst(e.lastTime)}
-                        >
-                          {timeAgo(e.lastTime)}
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <button
-                            type="button"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              onOpenTrader(e.traderId);
-                            }}
-                            className="text-left text-zinc-200 hover:text-emerald-300 hover:underline"
+          <div className="max-h-[520px] space-y-3 overflow-auto pretty-scroll">
+                {entryGroups.map((g) => (
+                  <div key={g.key}>
+                    <p className="sticky top-0 z-[1] bg-zinc-950/95 px-1 py-1 text-[12px] font-medium text-zinc-400 backdrop-blur">
+                      {g.label}
+                      <span className="ml-1.5 text-zinc-600">
+                        {g.items.length}건
+                      </span>
+                    </p>
+                    <table className="w-full min-w-[640px] text-left text-sm">
+                      <thead className="border-b border-zinc-800 text-[11px] uppercase tracking-wide text-zinc-500">
+                        <tr>
+                          <th className="px-2 py-1.5 font-medium">KST</th>
+                          <th className="px-2 py-1.5 font-medium">트레이더</th>
+                          <th className="px-2 py-1.5 font-medium">신뢰</th>
+                          <th className="px-2 py-1.5 font-medium">코인</th>
+                          <th className="px-2 py-1.5 font-medium">방향</th>
+                          <th className="px-2 py-1.5 font-medium">규모</th>
+                          <th className="px-2 py-1.5 font-medium">평균가</th>
+                          <th className="px-2 py-1.5 font-medium">체결</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {g.items.map((e) => {
+                          const pinned = pinnedIds.has(e.traderId);
+                          const focused = focusKey === entryKey(e);
+                          return (
+                          <tr
+                            key={entryKey(e)}
+                            onClick={() =>
+                              setFocusKey((k) =>
+                                k === entryKey(e) ? null : entryKey(e)
+                              )
+                            }
+                            className={`cursor-pointer border-b text-zinc-300 ${
+                              pinned
+                                ? "border-sky-900/40 bg-sky-950/45 hover:bg-sky-900/35"
+                                : "border-zinc-900/80 hover:bg-zinc-800/40"
+                            } ${
+                              focused
+                                ? pinned
+                                  ? "bg-sky-900/55"
+                                  : "bg-zinc-800/60"
+                                : ""
+                            }`}
                           >
-                            {e.label || shortAddr(e.address)}
-                          </button>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          {traderById.get(e.traderId) ? (
-                            <HlTraderPerfBadge
-                              trader={traderById.get(e.traderId)!}
-                              compact
-                            />
-                          ) : (
-                            <span className="text-[11px] text-zinc-600">-</span>
-                          )}
-                        </td>
-                        <td className="px-2 py-1.5 font-medium text-zinc-100">
-                          {e.coin}
-                        </td>
-                        <td
-                          className={`px-2 py-1.5 ${
-                            e.side === "LONG"
-                              ? "text-emerald-400"
-                              : "text-rose-400"
-                          }`}
-                        >
-                          {e.side}
-                          {e.kind === "FLIP" ? (
-                            <span className="ml-1 rounded bg-zinc-800 px-1 text-[10px] text-amber-300">
-                              플립
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-2 py-1.5 tabular-nums">
-                          {fmtUsdCompact(e.notional)}
-                        </td>
-                        <td className="px-2 py-1.5 tabular-nums text-zinc-400">
-                          {e.avgPx.toLocaleString(undefined, {
-                            maximumSignificantDigits: 6,
-                          })}
-                        </td>
-                        <td className="px-2 py-1.5 tabular-nums text-zinc-500">
-                          {e.fills}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
+                            <td
+                              className="px-2 py-1.5 text-xs tabular-nums text-zinc-400"
+                              title={formatKst(e.lastTime)}
+                            >
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span>{formatKstClock(e.lastTime)}</span>
+                                <RecentFreshBadge
+                                  at={e.lastTime}
+                                  side={e.side}
+                                  compact
+                                />
+                                <span className="text-zinc-600">
+                                  {timeAgo(e.lastTime)}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <button
+                                type="button"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  onOpenTrader(e.traderId);
+                                }}
+                                className="text-left text-zinc-200 hover:text-emerald-300 hover:underline"
+                              >
+                                {e.label || shortAddr(e.address)}
+                              </button>
+                            </td>
+                            <td className="px-2 py-1.5">
+                              {traderById.get(e.traderId) ? (
+                                <HlTraderPerfBadge
+                                  trader={traderById.get(e.traderId)!}
+                                  compact
+                                />
+                              ) : (
+                                <span className="text-[11px] text-zinc-600">
+                                  -
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-2 py-1.5 font-medium text-zinc-100">
+                              {e.coin}
+                            </td>
+                            <td
+                              className={`px-2 py-1.5 ${
+                                e.side === "LONG"
+                                  ? "text-emerald-400"
+                                  : "text-rose-400"
+                              }`}
+                            >
+                              {e.side}
+                              {e.kind === "FLIP" ? (
+                                <span className="ml-1 rounded bg-zinc-800 px-1 text-[10px] text-amber-300">
+                                  플립
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="px-2 py-1.5 tabular-nums">
+                              {fmtUsdCompact(e.notional)}
+                            </td>
+                            <td className="px-2 py-1.5 tabular-nums text-zinc-400">
+                              {e.avgPx.toLocaleString(undefined, {
+                                maximumSignificantDigits: 6,
+                              })}
+                            </td>
+                            <td className="px-2 py-1.5 tabular-nums text-zinc-500">
+                              {e.fills}
+                            </td>
+                          </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
           </div>
         )}
       </div>
@@ -1972,6 +1937,7 @@ function AllTradersView({
           const total = longNtl + shortNtl;
           const longPct = total > 0 ? (longNtl / total) * 100 : 0;
           const pinned = pinnedIds.has(trader.id);
+          const designated = copyIds.has(trader.id);
           return (
             <div
               key={trader.id}
@@ -1982,14 +1948,31 @@ function AllTradersView({
               }`}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenTrader(trader.id)}
-                  className="truncate font-medium text-zinc-100 hover:text-emerald-300 hover:underline"
-                >
-                  {trader.label || shortAddr(trader.address)}
-                </button>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenTrader(trader.id)}
+                    className="truncate font-medium text-zinc-100 hover:text-emerald-300 hover:underline"
+                  >
+                    {trader.label || shortAddr(trader.address)}
+                  </button>
+                  {last ? (
+                    <RecentFreshBadge at={last.lastTime} side={last.side} />
+                  ) : null}
+                </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    title={designated ? "지정 해제" : "진입 지정"}
+                    onClick={() => onToggleCopy(trader.id)}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                      designated
+                        ? "border-emerald-600/60 text-emerald-300"
+                        : "border-zinc-800 text-zinc-600 hover:text-zinc-400"
+                    }`}
+                  >
+                    {designated ? "지정" : "지정+"}
+                  </button>
                   <button
                     type="button"
                     title={pinned ? "핀 해제" : "핀 고정"}

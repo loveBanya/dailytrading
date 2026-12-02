@@ -118,6 +118,7 @@ export async function fetchUserFills(
       closedPnl?: string | number;
       fee?: string | number;
       hash?: string;
+      startPosition?: string | number;
     }>
   >({
     type: "userFills",
@@ -135,6 +136,7 @@ export async function fetchUserFills(
     closedPnl: num(f.closedPnl) ?? 0,
     fee: num(f.fee) ?? 0,
     hash: f.hash ?? "",
+    startPosition: num(f.startPosition),
   }));
 }
 

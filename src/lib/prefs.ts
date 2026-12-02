@@ -169,7 +169,7 @@ export interface GoalChallengePrefs {
   horizonTargetUsdt: number;
   /** 기한 목표용 현재 금액 (USDT). null이면 지갑 자산 사용 */
   horizonCurrentUsdt: number | null;
-  /** 기한 목표 시작 (YYYY-MM-DD). 비어 있으면 오늘 */
+  /** 기한 목표 시작 (YYYY-MM-DD). 비어 있으면 계산만 오늘부터(날짜칸에는 표시하지 않음) */
   horizonStart: string;
   /** 기한 (YYYY-MM-DD) */
   horizonDeadline: string;

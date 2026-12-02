@@ -308,10 +308,13 @@ export function HorizonGoalPanel({
   const paceMode: PaceMode =
     prefs.horizonPaceMode === "flat" ? "flat" : "rate";
   const today = kstToday();
-  const start =
+  const startSaved =
     /^\d{4}-\d{2}-\d{2}$/.test(prefs.horizonStart) && prefs.horizonStart
       ? prefs.horizonStart
-      : today;
+      : /^\d{4}-\d{2}-\d{2}$/.test(prefs.startDate) && prefs.startDate
+        ? prefs.startDate
+        : "";
+  const start = startSaved || today;
   const liveUsdt = followedEquity(wallet, prefs.walletFollow);
   const followLabel = walletFollowLabel(prefs.walletFollow);
   const usingWallet = prefs.horizonCurrentUsdt == null;
@@ -540,11 +543,22 @@ export function HorizonGoalPanel({
           시작
           <input
             type="date"
-            value={start}
+            value={
+              /^\d{4}-\d{2}-\d{2}$/.test(prefs.horizonStart)
+                ? prefs.horizonStart
+                : startSaved
+            }
             max={deadline}
-            onChange={(e) => update({ horizonStart: e.target.value })}
+            onChange={(e) => {
+              const v = e.target.value.trim();
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+              update({ horizonStart: v, startDate: v });
+            }}
             className="mt-1 block rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-sm text-zinc-200"
           />
+          <span className="mt-0.5 block text-[11px] text-zinc-600">
+            지정하면 고정됩니다 · 현재 {start}
+          </span>
         </label>
 
         <label className="text-xs text-zinc-500">
@@ -556,16 +570,6 @@ export function HorizonGoalPanel({
             className="mt-1 block rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-sm text-zinc-200"
           />
         </label>
-
-        {prefs.horizonStart ? (
-          <button
-            type="button"
-            onClick={() => update({ horizonStart: "" })}
-            className="rounded-md border border-zinc-700 px-3 py-2 text-xs text-zinc-400 hover:text-zinc-200"
-          >
-            오늘부터
-          </button>
-        ) : null}
 
         <button
           type="button"

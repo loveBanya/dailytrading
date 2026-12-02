@@ -174,10 +174,15 @@ export function GoalsPanel({
   };
 
   // —— 기한 ——
-  const start =
+  // 시작일은 저장된 값만 쓴다. 비어 있을 때만 startDate(챌린지 시작) → 최후 today.
+  // 입력 value에 today를 넣으면 날짜를 고른 것처럼 보이며 매일 당겨진다.
+  const startSaved =
     /^\d{4}-\d{2}-\d{2}$/.test(prefs.horizonStart) && prefs.horizonStart
       ? prefs.horizonStart
-      : today;
+      : /^\d{4}-\d{2}-\d{2}$/.test(prefs.startDate) && prefs.startDate
+        ? prefs.startDate
+        : "";
+  const start = startSaved || today;
   const usingWallet = prefs.horizonCurrentUsdt == null;
   const current = usingWallet
     ? liveUsdt
@@ -389,11 +394,23 @@ export function GoalsPanel({
             시작
             <input
               type="date"
-              value={start}
+              value={
+                /^\d{4}-\d{2}-\d{2}$/.test(prefs.horizonStart)
+                  ? prefs.horizonStart
+                  : startSaved
+              }
               max={deadline}
-              onChange={(e) => update({ horizonStart: e.target.value })}
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                // 빈값/무효는 무시 — 지정한 날짜가 지워져 오늘로 끌려가지 않게
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+                update({ horizonStart: v, startDate: v });
+              }}
               className={`${inputCls} w-full`}
             />
+            <span className="mt-0.5 block text-[11px] text-zinc-600">
+              지정하면 고정됩니다 · 현재 {start}
+            </span>
           </label>
           <label className="text-xs text-zinc-500">
             기한
@@ -458,15 +475,6 @@ export function GoalsPanel({
         >
           월초 자산 다시 잡기
         </button>
-        {prefs.horizonStart ? (
-          <button
-            type="button"
-            onClick={() => update({ horizonStart: "" })}
-            className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-400 hover:text-zinc-200"
-          >
-            시작을 오늘로
-          </button>
-        ) : null}
         {usingWallet ? (
           <label className="flex items-center gap-1.5 text-zinc-500">
             지금 금액 직접

@@ -517,40 +517,6 @@ export function GoalsPanel({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
-        <span className="text-[11px] text-zinc-500">1R %</span>
-        {([1, 1.5, 2, 2.5, 3] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            onClick={() => setTradeRiskPct(p)}
-            className={`rounded-md border px-2.5 py-1 text-xs tabular-nums transition ${
-              Math.abs(riskPct - p) < 0.05
-                ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
-                : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            {p}%
-          </button>
-        ))}
-        <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-          직접
-          <input
-            type="number"
-            min={0.1}
-            max={20}
-            step={0.1}
-            value={riskPct}
-            onChange={(e) => setTradeRiskPct(Number(e.target.value) || 2)}
-            className="w-16 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs tabular-nums text-zinc-200"
-          />
-          %
-        </label>
-        <span className="text-[11px] text-zinc-600">
-          → 손절 한도 {money(riskUsdt)} ({alt(riskUsdt)})
-        </span>
-      </div>
-
       {!spanOk && (
         <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-100/90">
           시작일이 기한보다 늦습니다. 시작을 기한과 같거나 이르게 맞추세요.
@@ -600,76 +566,109 @@ export function GoalsPanel({
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          {showMilestones && (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowPath((v) => !v)}
-                className="text-sm font-medium text-zinc-300 hover:text-zinc-100"
-              >
-                기한까지 중간 목표 {showPath ? "▲" : "▼"}
-              </button>
-              {showPath &&
-                (
-                  [
-                    ["day", "일"],
-                    ["week", "주"],
-                    ["month", "월"],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setPaceTab(id)}
-                    className={`rounded-md border px-2.5 py-1 text-xs ${
-                      paceTab === id
-                        ? "border-sky-500/40 bg-sky-500/10 text-sky-200"
-                        : "border-zinc-800 text-zinc-500 hover:text-zinc-300"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-            </>
-          )}
-          {!showMilestones && (
-            <span className="text-sm font-medium text-zinc-400">목표 설정</span>
-          )}
           <button
             type="button"
-            onClick={() => setShowSettings((v) => !v)}
-            className={`ml-auto rounded-md border px-3 py-1.5 text-xs transition ${
-              showSettings
-                ? "border-zinc-500 bg-zinc-800 text-zinc-100"
-                : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
-            }`}
+            onClick={() => setShowPath((v) => !v)}
+            className="text-sm font-medium text-zinc-300 hover:text-zinc-100"
           >
-            {showSettings ? "설정 닫기" : "설정 수정"}
+            1R · 설정 · 중간 목표 {showPath ? "▲" : "▼"}
           </button>
+          {showPath && showMilestones &&
+            (
+              [
+                ["day", "일"],
+                ["week", "주"],
+                ["month", "월"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setPaceTab(id)}
+                className={`rounded-md border px-2.5 py-1 text-xs ${
+                  paceTab === id
+                    ? "border-sky-500/40 bg-sky-500/10 text-sky-200"
+                    : "border-zinc-800 text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          {showPath && (
+            <button
+              type="button"
+              onClick={() => setShowSettings((v) => !v)}
+              className={`ml-auto rounded-md border px-3 py-1.5 text-xs transition ${
+                showSettings
+                  ? "border-zinc-500 bg-zinc-800 text-zinc-100"
+                  : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {showSettings ? "설정 닫기" : "설정 수정"}
+            </button>
+          )}
         </div>
 
-        <p className="text-[12px] leading-relaxed text-zinc-500">
-          <span className="text-zinc-300">초기 {money(planSeed)}</span>
-          <span className="text-zinc-700"> · </span>
-          <span className="text-zinc-300">
-            월 +{money(monthlyTarget)}
-            {monthlyMode === "horizon" ? "(최종)" : "(직접)"}
-          </span>
-          <span className="text-zinc-700"> · </span>
-          <span className="text-zinc-300">최종 {money(target)}</span>
-          <span className="text-zinc-700"> · </span>
-          <span className="text-zinc-300">
-            {shortDate(start)} → {shortDate(deadline)}
-          </span>
-          <span className="text-zinc-700"> · </span>
-          <span className="text-zinc-400">{walletFollowLabel(followId)}</span>
-          <span className="text-zinc-700"> · </span>
-          <span className="text-amber-200/80">
-            1R {riskPct}% = {money(riskUsdt)}
-          </span>
-        </p>
+        {showPath && (
+          <>
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+              <span className="text-[11px] text-zinc-500">1R %</span>
+              {([1, 1.5, 2, 2.5, 3] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setTradeRiskPct(p)}
+                  className={`rounded-md border px-2.5 py-1 text-xs tabular-nums transition ${
+                    Math.abs(riskPct - p) < 0.05
+                      ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
+                      : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  {p}%
+                </button>
+              ))}
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                직접
+                <input
+                  type="number"
+                  min={0.1}
+                  max={20}
+                  step={0.1}
+                  value={riskPct}
+                  onChange={(e) => setTradeRiskPct(Number(e.target.value) || 2)}
+                  className="w-16 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs tabular-nums text-zinc-200"
+                />
+                %
+              </label>
+              <span className="text-[11px] text-zinc-600">
+                → 손절 한도 {money(riskUsdt)} ({alt(riskUsdt)})
+              </span>
+            </div>
 
-        {showSettings && (
+            <p className="text-[12px] leading-relaxed text-zinc-500">
+              <span className="text-zinc-300">초기 {money(planSeed)}</span>
+              <span className="text-zinc-700"> · </span>
+              <span className="text-zinc-300">
+                월 +{money(monthlyTarget)}
+                {monthlyMode === "horizon" ? "(최종)" : "(직접)"}
+              </span>
+              <span className="text-zinc-700"> · </span>
+              <span className="text-zinc-300">최종 {money(target)}</span>
+              <span className="text-zinc-700"> · </span>
+              <span className="text-zinc-300">
+                {shortDate(start)} → {shortDate(deadline)}
+              </span>
+              <span className="text-zinc-700"> · </span>
+              <span className="text-zinc-400">{walletFollowLabel(followId)}</span>
+              <span className="text-zinc-700"> · </span>
+              <span className="text-amber-200/80">
+                1R {riskPct}% = {money(riskUsdt)}
+              </span>
+            </p>
+          </>
+        )}
+
+        {showPath && showSettings && (
           <>
             {monthlyMode === "manual" &&
               !done &&

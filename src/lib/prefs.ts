@@ -152,8 +152,10 @@ export function saveWatchAssets(assets: WatchAsset[]): void {
 }
 
 export interface GoalChallengePrefs {
-  /** 이번 달 수익 목표 (USDT) — 실전 목표 */
+  /** 이번 달 수익 목표 (USDT) — manual 모드에서 사용 */
   monthlyTargetUsdt: number;
+  /** 월 목표: manual=직접 입력, horizon=기한 목표 경로에서 산출 */
+  monthlyTargetMode: "manual" | "horizon";
   /** 최종 목표 (원) — 1억 등, 하단 참고용 */
   targetKrw: number;
   deadline: string; // YYYY-MM-DD
@@ -220,6 +222,7 @@ const GOAL_KEY = "dailytrading.goal.challenge.v1";
 
 export const DEFAULT_GOAL_CHALLENGE: GoalChallengePrefs = {
   monthlyTargetUsdt: 500,
+  monthlyTargetMode: "manual",
   targetKrw: 100_000_000,
   deadline: "2026-12-31",
   fxRate: 1350,
@@ -259,6 +262,10 @@ export function loadGoalChallenge(): GoalChallengePrefs {
       monthlyTargetUsdt:
         Number(saved.monthlyTargetUsdt) ||
         DEFAULT_GOAL_CHALLENGE.monthlyTargetUsdt,
+      monthlyTargetMode:
+        (saved as { monthlyTargetMode?: string }).monthlyTargetMode === "horizon"
+          ? "horizon"
+          : "manual",
       targetKrw: Number(saved.targetKrw) || DEFAULT_GOAL_CHALLENGE.targetKrw,
       fxRate: Number(saved.fxRate) || DEFAULT_GOAL_CHALLENGE.fxRate,
       deadline: saved.deadline || DEFAULT_GOAL_CHALLENGE.deadline,

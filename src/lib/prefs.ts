@@ -222,7 +222,7 @@ const GOAL_KEY = "dailytrading.goal.challenge.v1";
 
 export const DEFAULT_GOAL_CHALLENGE: GoalChallengePrefs = {
   monthlyTargetUsdt: 500,
-  monthlyTargetMode: "manual",
+  monthlyTargetMode: "horizon",
   targetKrw: 100_000_000,
   deadline: "2026-12-31",
   fxRate: 1350,
@@ -263,9 +263,9 @@ export function loadGoalChallenge(): GoalChallengePrefs {
         Number(saved.monthlyTargetUsdt) ||
         DEFAULT_GOAL_CHALLENGE.monthlyTargetUsdt,
       monthlyTargetMode:
-        (saved as { monthlyTargetMode?: string }).monthlyTargetMode === "horizon"
-          ? "horizon"
-          : "manual",
+        (saved as { monthlyTargetMode?: string }).monthlyTargetMode === "manual"
+          ? "manual"
+          : "horizon",
       targetKrw: Number(saved.targetKrw) || DEFAULT_GOAL_CHALLENGE.targetKrw,
       fxRate: Number(saved.fxRate) || DEFAULT_GOAL_CHALLENGE.fxRate,
       deadline: saved.deadline || DEFAULT_GOAL_CHALLENGE.deadline,

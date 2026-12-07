@@ -58,6 +58,39 @@ function clamp(n: number): number {
   return Math.max(0, Math.min(100, n));
 }
 
+/** 입력용 콤마 숫자. raw는 콤마 없는 숫자 문자열을 유지 */
+function formatComma(raw: string, maxFrac = 0): string {
+  if (raw === "" || raw === ".") return raw;
+  const neg = raw.startsWith("-");
+  const body = neg ? raw.slice(1) : raw;
+  const [intPart, frac] = body.split(".");
+  if (!/^\d*$/.test(intPart ?? "") || (frac != null && !/^\d*$/.test(frac))) {
+    return raw;
+  }
+  const intFmt = (intPart || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const out =
+    frac != null && maxFrac > 0
+      ? `${intFmt}.${frac.slice(0, maxFrac)}`
+      : frac != null && maxFrac === 0
+        ? intFmt
+        : body.includes(".") && maxFrac > 0
+          ? `${intFmt}.`
+          : intFmt;
+  return neg ? `-${out}` : out;
+}
+
+function stripComma(raw: string): string {
+  return raw.replace(/,/g, "");
+}
+
+function commaFromNumber(n: number, maxFrac = 0): string {
+  if (!Number.isFinite(n)) return "";
+  return n.toLocaleString("en-US", {
+    maximumFractionDigits: maxFrac,
+    minimumFractionDigits: 0,
+  });
+}
+
 export function GoalsPanel({
   wallet,
   walletLoading,
@@ -98,8 +131,12 @@ export function GoalsPanel({
     return Number(usdtAmt.toFixed(2));
   }
 
+  function inputDisplay(usdtAmt: number): string {
+    return commaFromNumber(inputValue(usdtAmt), currency === "krw" ? 0 : 2);
+  }
+
   function parseInput(raw: string): number {
-    const n = Math.max(0, Number(raw) || 0);
+    const n = Math.max(0, Number(stripComma(raw)) || 0);
     return currency === "krw" ? n / fx : n;
   }
 
@@ -221,19 +258,31 @@ export function GoalsPanel({
     });
   }
 
+  function sanitizeAmount(raw: string, maxFrac: number): string | null {
+    const cleaned = stripComma(raw);
+    if (cleaned === "") return "";
+    const re =
+      maxFrac > 0 ? new RegExp(`^\\d*\\.?\\d{0,${maxFrac}}$`) : /^\d*$/;
+    if (!re.test(cleaned)) return null;
+    return cleaned;
+  }
   function applyFxUsdt(raw: string) {
-    setFxUsdt(raw);
-    const n = Number(raw);
-    if (!Number.isFinite(n)) {
+    const cleaned = sanitizeAmount(raw, 2);
+    if (cleaned == null) return;
+    setFxUsdt(cleaned);
+    const n = Number(cleaned);
+    if (cleaned === "" || !Number.isFinite(n)) {
       setFxKrw("");
       return;
     }
     setFxKrw(Math.round(n * fx).toString());
   }
   function applyFxKrw(raw: string) {
-    setFxKrw(raw);
-    const n = Number(raw);
-    if (!Number.isFinite(n) || !(fx > 0)) {
+    const cleaned = sanitizeAmount(raw, 0);
+    if (cleaned == null) return;
+    setFxKrw(cleaned);
+    const n = Number(cleaned);
+    if (cleaned === "" || !Number.isFinite(n) || !(fx > 0)) {
       setFxUsdt("");
       return;
     }
@@ -246,7 +295,9 @@ export function GoalsPanel({
     if (!quote) return;
     update({ fxRate: quote.rate });
     const u = Number(fxUsdt);
-    if (Number.isFinite(u)) setFxKrw(Math.round(u * quote.rate).toString());
+    if (Number.isFinite(u) && fxUsdt !== "") {
+      setFxKrw(Math.round(u * quote.rate).toString());
+    }
   }
 
   /** 현재 자산 − 실현손익으로 시드 역산 */
@@ -362,7 +413,7 @@ export function GoalsPanel({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <span className="text-xs text-zinc-500">배분</span>
         {(
           [
@@ -385,23 +436,24 @@ export function GoalsPanel({
             {label}
           </button>
         ))}
-        <span className="mx-1 hidden text-zinc-700 sm:inline">|</span>
+        <span className="mx-0.5 hidden text-zinc-700 sm:inline">|</span>
         <CurrencyToggle
           value={currency}
           onChange={(next) => update({ horizonCurrency: next })}
         />
-        <span className="text-xs text-zinc-500 sm:ml-2">월 목표</span>
+        <span className="mx-0.5 hidden text-zinc-700 sm:inline">|</span>
+        <span className="text-xs text-zinc-500">월 목표</span>
         {(
           [
-            ["manual", "직접 정함"],
-            ["horizon", "기한 목표로"],
+            ["horizon", "최종 목표 기준"],
+            ["manual", "직접"],
           ] as const
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
             onClick={() => update({ monthlyTargetMode: id })}
-            className={`rounded-md border px-3 py-1.5 text-xs font-medium transition ${
+            className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
               monthlyMode === id
                 ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-100"
                 : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
@@ -410,49 +462,36 @@ export function GoalsPanel({
             {label}
           </button>
         ))}
-        <span className="ml-auto text-[11px] text-zinc-600">
-          환율 {fx.toLocaleString("ko-KR")}원 · 업비트 USDT
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
-        <span className="pb-1.5 text-[11px] text-zinc-500">환율 계산</span>
-        <label className="text-[11px] text-zinc-500">
-          USDT
+        <span className="mx-0.5 hidden text-zinc-700 sm:inline">|</span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs text-zinc-500">환율</span>
           <input
-            type="number"
-            step={1}
-            min={0}
-            value={fxUsdt}
-            placeholder="0"
+            type="text"
+            inputMode="decimal"
+            value={formatComma(fxUsdt, 2)}
+            placeholder="USDT"
             onChange={(e) => applyFxUsdt(e.target.value)}
-            className="mt-0.5 block w-28 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm tabular-nums text-zinc-100"
+            className="w-[5.5rem] rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs tabular-nums text-zinc-100 placeholder:text-zinc-600"
           />
-        </label>
-        <span className="pb-2 text-zinc-600">↔</span>
-        <label className="text-[11px] text-zinc-500">
-          KRW
+          <span className="text-[11px] text-zinc-600">↔</span>
           <input
-            type="number"
-            step={1000}
-            min={0}
-            value={fxKrw}
-            placeholder="0"
+            type="text"
+            inputMode="numeric"
+            value={formatComma(fxKrw, 0)}
+            placeholder="원"
             onChange={(e) => applyFxKrw(e.target.value)}
-            className="mt-0.5 block w-36 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm tabular-nums text-zinc-100"
+            className="w-28 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs tabular-nums text-zinc-100 placeholder:text-zinc-600"
           />
-        </label>
-        <button
-          type="button"
-          onClick={() => void refreshFx()}
-          disabled={fxLoading}
-          className="rounded-md border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-        >
-          {fxLoading ? "…" : "환율 새로고침"}
-        </button>
-        <span className="pb-1.5 text-[11px] text-zinc-600">
-          1 USDT = {fx.toLocaleString("ko-KR")}원
-        </span>
+          <button
+            type="button"
+            onClick={() => void refreshFx()}
+            disabled={fxLoading}
+            title="업비트 USDT 환율 새로고침"
+            className="rounded-md border border-zinc-700 px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+          >
+            {fxLoading ? "…" : `${fx.toLocaleString("ko-KR")}원`}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-4 gap-3">
@@ -471,7 +510,7 @@ export function GoalsPanel({
         <Tier
           title={`${Number(monthKey.slice(5))}월`}
           tone={monthProgress >= 100 ? "good" : "neutral"}
-          badge={`${hitsThisMonth.ok}일 달성 · ${monthlyMode === "horizon" ? "기한연동" : "직접"}`}
+          badge={`${hitsThisMonth.ok}일 달성 · ${monthlyMode === "horizon" ? "최종기준" : "직접"}`}
           headline={money(monthPnl, true)}
           headlineTone={monthPnl >= 0 ? "up" : "down"}
           line={`목표 ${money(monthlyTarget)} · 남은 ${money(monthLeft)} · ${monthDaysLeft}일`}
@@ -548,7 +587,7 @@ export function GoalsPanel({
           <span className="text-zinc-700"> · </span>
           <span className="text-zinc-300">
             월 +{money(monthlyTarget)}
-            {monthlyMode === "horizon" ? "(기한)" : "(직접)"}
+            {monthlyMode === "horizon" ? "(최종)" : "(직접)"}
           </span>
           <span className="text-zinc-700"> · </span>
           <span className="text-zinc-300">최종 {money(target)}</span>
@@ -585,15 +624,16 @@ export function GoalsPanel({
             stretchMonthShare > 0 && (
               <p className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-4 py-2.5 text-[12px] leading-relaxed text-zinc-500">
                 지금은 월 목표를 직접 쓰고 있습니다 ({money(monthlyTarget)}).
-                기한 경로로 잡으면 이번 달 몫은 약 {money(stretchMonthShare)}
-                입니다. 위 「기한 목표로」를 켜면 그 값으로 따라갑니다.
+                최종 목표 기준으로 잡으면 이번 달 몫은 약{" "}
+                {money(stretchMonthShare)}입니다. 위 「최종 목표 기준」을 켜면
+                그 값으로 따라갑니다.
               </p>
             )}
           {monthlyMode === "horizon" && (
             <p className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-2.5 text-[12px] leading-relaxed text-zinc-400">
-              월 목표는 기한 경로 연동 중입니다 → {money(monthlyTarget)} (
+              월 목표는 최종 목표 경로 기준입니다 → {money(monthlyTarget)} (
               {shortDate(monthCut)}까지, 실현 {money(monthPnl, true)} 포함).
-              직접 숫자 고정은 「직접 정함」으로 바꾸세요.
+              숫자만 고정하려면 「직접」으로 바꾸세요.
             </p>
           )}
 
@@ -601,14 +641,19 @@ export function GoalsPanel({
             <label className="text-xs text-zinc-500">
               초기 시드 ({currency === "krw" ? "원" : "USDT"})
               <input
-                type="number"
-                step={currency === "krw" ? 10_000 : 1}
-                min={0}
-                value={inputValue(goalSeed ?? planSeed)}
-                onChange={(e) =>
-                  update({ goalSeedUsdt: parseInput(e.target.value) })
-                }
-                className={`${inputCls} w-full border-violet-500/30`}
+                type="text"
+                inputMode="decimal"
+                value={inputDisplay(goalSeed ?? planSeed)}
+                onChange={(e) => {
+                  const cleaned = sanitizeAmount(
+                    e.target.value,
+                    currency === "krw" ? 0 : 2
+                  );
+                  if (cleaned == null) return;
+                  if (cleaned === "") return;
+                  update({ goalSeedUsdt: parseInput(cleaned) });
+                }}
+                className={`${inputCls} w-full border-violet-500/30 tabular-nums`}
               />
               <span className="mt-0.5 block text-[11px] text-zinc-600">
                 ≈ {alt(goalSeed ?? planSeed)} · 직접 고정(입금·수익과 무관)
@@ -618,44 +663,57 @@ export function GoalsPanel({
             <label className="text-xs text-zinc-500">
               최종 목표 금액 ({currency === "krw" ? "원" : "USDT"})
               <input
-                type="number"
-                step={currency === "krw" ? 100_000 : 100}
-                min={0}
-                value={inputValue(prefs.horizonTargetUsdt)}
-                onChange={(e) =>
-                  update({ horizonTargetUsdt: parseInput(e.target.value) })
-                }
-                className={`${inputCls} w-full border-sky-500/30`}
+                type="text"
+                inputMode="decimal"
+                value={inputDisplay(prefs.horizonTargetUsdt)}
+                onChange={(e) => {
+                  const cleaned = sanitizeAmount(
+                    e.target.value,
+                    currency === "krw" ? 0 : 2
+                  );
+                  if (cleaned == null) return;
+                  if (cleaned === "") return;
+                  update({
+                    monthlyTargetMode: "horizon",
+                    horizonTargetUsdt: parseInput(cleaned),
+                  });
+                }}
+                className={`${inputCls} w-full border-sky-500/30 tabular-nums`}
               />
               <span className="mt-0.5 block text-[11px] text-zinc-600">
-                ≈ {alt(target)}
+                ≈ {alt(target)} · 바꾸면 이번 달 목표도 최종 경로로 맞춤
               </span>
             </label>
 
             <label className="text-xs text-zinc-500">
               이번 달 목표 수익 ({currency === "krw" ? "원" : "USDT"})
               <input
-                type="number"
-                step={currency === "krw" ? 10_000 : 10}
-                min={0}
+                type="text"
+                inputMode="decimal"
                 disabled={monthlyMode === "horizon"}
                 value={
                   monthlyMode === "horizon"
-                    ? inputValue(monthlyTarget)
-                    : inputValue(prefs.monthlyTargetUsdt)
+                    ? inputDisplay(monthlyTarget)
+                    : inputDisplay(prefs.monthlyTargetUsdt)
                 }
-                onChange={(e) =>
+                onChange={(e) => {
+                  const cleaned = sanitizeAmount(
+                    e.target.value,
+                    currency === "krw" ? 0 : 2
+                  );
+                  if (cleaned == null) return;
+                  if (cleaned === "") return;
                   update({
                     monthlyTargetMode: "manual",
-                    monthlyTargetUsdt: parseInput(e.target.value),
-                  })
-                }
-                className={`${inputCls} w-full border-emerald-500/30 disabled:opacity-50`}
+                    monthlyTargetUsdt: parseInput(cleaned),
+                  });
+                }}
+                className={`${inputCls} w-full border-emerald-500/30 tabular-nums disabled:opacity-50`}
               />
               <span className="mt-0.5 block text-[11px] text-zinc-600">
                 ≈ {alt(monthlyTarget)} · {dim}일 ·{" "}
                 {monthlyMode === "horizon"
-                  ? "기한 경로 자동"
+                  ? "최종 목표 경로 자동"
                   : "직접 입력(자산 변동과 무관)"}
               </span>
             </label>
@@ -805,15 +863,15 @@ export function GoalsPanel({
               <label className="flex items-center gap-1.5 text-zinc-500">
                 지금 금액 직접
                 <input
-                  type="number"
-                  min={0}
-                  placeholder={inputValue(liveUsdt).toString()}
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={inputDisplay(liveUsdt)}
                   onBlur={(e) => {
                     if (e.target.value.trim() === "") return;
                     update({ horizonCurrentUsdt: parseInput(e.target.value) });
                     e.target.value = "";
                   }}
-                  className="w-28 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
+                  className="w-28 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 tabular-nums text-zinc-200"
                 />
               </label>
             ) : (

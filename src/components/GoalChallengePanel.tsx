@@ -118,7 +118,7 @@ export function GoalChallengePanel({
     void pullFx();
   }, [variant, pullFx]);
 
-  // 월이 바뀌면 월초 자산 스냅샷
+  // 월이 바뀌었거나 월초 스냅이 없을 때만 한 번 잡는다
   useEffect(() => {
     if (variant !== "monthly") return;
     if (!wallet || walletLoading) return;
@@ -127,7 +127,7 @@ export function GoalChallengePanel({
       const amount = followedEquity(wallet, follow);
       if (!(amount > 0)) return p;
       const sameMonth = p.monthKey === monthKey && p.monthStartEquity != null;
-      if (sameMonth && p.monthStartFollow === follow) return p;
+      if (sameMonth) return p;
       return {
         ...p,
         monthKey,
@@ -163,15 +163,17 @@ export function GoalChallengePanel({
       : liveUsdt;
   const monthEndTargetUsdt = monthStart + monthlyTarget;
   const currentEquity = liveUsdt > 0 ? liveUsdt : monthStart + monthPnl;
-  const canRate =
-    paceMode === "rate" &&
-    currentEquity > 0 &&
-    monthEndTargetUsdt > currentEquity &&
-    daysLeft > 0;
-  const dailyRate = canRate
-    ? compoundDailyRate(currentEquity, monthEndTargetUsdt, daysLeft)
-    : 0;
-  const dailyNeedRateAmt = currentEquity * dailyRate;
+  // 월초→월말 고정 복리 경로. 현재 자산이 늘어도 일 목표를 다시 키우지 않는다.
+  const monthPlanRate =
+    paceMode === "rate" && monthStart > 0 && monthEndTargetUsdt > monthStart
+      ? compoundDailyRate(monthStart, monthEndTargetUsdt, dim)
+      : 0;
+  const canRate = monthPlanRate > 0;
+  const dailyRate = monthPlanRate;
+  const dailyNeedRateAmt =
+    monthPlanRate > 0
+      ? monthStart * Math.pow(1 + monthPlanRate, dayNum - 1) * monthPlanRate
+      : 0;
 
   const dailyQuota =
     paceMode === "rate" ? dailyNeedRateAmt : dailyQuotaFlat;
@@ -361,13 +363,7 @@ export function GoalChallengePanel({
             value={followId}
             onChange={(e) => {
               const next = normalizeWalletFollow(e.target.value);
-              const amount = followedEquity(wallet, next);
-              update({
-                walletFollow: next,
-                ...(amount > 0
-                  ? { monthKey, monthStartEquity: amount, monthStartFollow: next }
-                  : {}),
-              });
+              update({ walletFollow: next });
             }}
             className="mt-1 block rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-sm text-zinc-100"
           >

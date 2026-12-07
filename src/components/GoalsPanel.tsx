@@ -98,7 +98,7 @@ export function GoalsPanel({
     return currency === "krw" ? n / fx : n;
   }
 
-  // 달이 바뀌거나 지갑을 바꾸면 월초 자산을 다시 잡는다
+  // 월이 바뀌었거나 월초 스냅이 없을 때만 한 번 잡는다. 같은 달에는 절대 자동 갱신하지 않는다.
   useEffect(() => {
     if (!wallet || walletLoading) return;
     onPrefsChange((p) => {
@@ -106,7 +106,7 @@ export function GoalsPanel({
       const amount = followedEquity(wallet, follow);
       if (!(amount > 0)) return p;
       const sameMonth = p.monthKey === monthKey && p.monthStartEquity != null;
-      if (sameMonth && p.monthStartFollow === follow) return p;
+      if (sameMonth) return p;
       return {
         ...p,
         monthKey,
@@ -132,17 +132,19 @@ export function GoalsPanel({
       : liveUsdt;
   const monthEndTarget = monthStart + monthlyTarget;
   const equityNow = liveUsdt > 0 ? liveUsdt : monthStart + monthPnl;
-  const monthRate =
-    paceMode === "rate" && equityNow > 0 && monthEndTarget > equityNow
-      ? compoundDailyRate(equityNow, monthEndTarget, monthDaysLeft)
+  // 복리 일 목표는 ‘월초 시드 → 월말 목표’ 고정 경로. 현재 자산이 늘어도 다시 계산하지 않는다.
+  const monthPlanRate =
+    paceMode === "rate" && monthStart > 0 && monthEndTarget > monthStart
+      ? compoundDailyRate(monthStart, monthEndTarget, dim)
       : 0;
-  const monthLeft = Math.max(0, monthlyTarget - monthPnl);
   const dailyQuota =
-    paceMode === "rate"
-      ? equityNow * monthRate
+    paceMode === "rate" && monthPlanRate > 0
+      ? monthStart * Math.pow(1 + monthPlanRate, dayNum - 1) * monthPlanRate
       : monthlyTarget > 0
         ? monthlyTarget / dim
         : 0;
+  const monthRate = monthPlanRate;
+  const monthLeft = Math.max(0, monthlyTarget - monthPnl);
   const todayHit =
     dailyQuota <= 0 ? todayPnl > 0 : todayPnl >= dailyQuota;
   const todayProgress =
@@ -201,23 +203,27 @@ export function GoalsPanel({
   const horizonProgress =
     target > 0 ? (current / target) * 100 : current > 0 ? 100 : 0;
 
-  // 기한 목표에서 거꾸로 본 이번 달 몫: 오늘부터 월말(또는 기한)까지 필요한 증가 + 이번 달 이미 번 것
+  // 기한 목표 기준 ‘참고용’ 월 몫 — 월초 시드 고정이라 달 안에서 자산이 늘어도 값이 안 뛴다.
+  // 실제 월 목표(monthlyTargetUsdt)는 입력/덮어쓰기 버튼으로만 바뀐다.
   const monthCut = cmpDate(monthEnd(today), deadline) <= 0 ? monthEnd(today) : deadline;
-  const daysToCut =
-    cmpDate(today, monthCut) <= 0 ? daysLeftInclusive(today, monthCut) : 0;
-  const rateFromToday =
-    current > 0 && target > current && daysLeft > 0
-      ? compoundDailyRate(current, target, daysLeft)
+  const monthStartDate = `${monthKey}-01`;
+  const daysFromMonthStartToDeadline = daysLeftInclusive(monthStartDate, deadline);
+  const daysMonthStartToCut = daysLeftInclusive(monthStartDate, monthCut);
+  const rateFromMonthStart =
+    monthStart > 0 && target > monthStart && daysFromMonthStartToDeadline > 0
+      ? compoundDailyRate(monthStart, target, daysFromMonthStartToDeadline)
       : 0;
   const needToCut =
-    done || daysToCut <= 0
+    done || daysMonthStartToCut <= 0 || !(monthStart > 0)
       ? 0
-      : paceMode === "rate"
-        ? current * (Math.pow(1 + rateFromToday, daysToCut) - 1)
-        : (gap / Math.max(1, daysLeft)) * daysToCut;
-  const suggestedMonthly = Math.max(0, monthPnl + needToCut);
+      : paceMode === "rate" && rateFromMonthStart > 0
+        ? monthStart * (Math.pow(1 + rateFromMonthStart, daysMonthStartToCut) - 1)
+        : (gap / Math.max(1, daysLeftInclusive(monthStartDate, deadline))) *
+          daysMonthStartToCut;
+  const suggestedMonthly = Math.max(0, needToCut);
   const monthlyMatches =
     Math.abs(suggestedMonthly - monthlyTarget) < Math.max(1, suggestedMonthly * 0.005);
+  const rateFromToday = rateFromMonthStart;
 
   const showMilestones =
     spanOk && !done && (paceMode === "flat" ? spanDays > 0 : canRate);
@@ -331,25 +337,32 @@ export function GoalsPanel({
       ) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-500/25 bg-sky-500/5 px-4 py-3">
           <p className="text-sm text-zinc-300">
-            기한 목표대로 가려면 이번 달 목표 수익은{" "}
+            기한 경로 참고(월초 시드 고정): 이번 달 몫{" "}
             <span className="font-semibold tabular-nums text-sky-200">
               {money(suggestedMonthly)}
             </span>
             <span className="text-zinc-500">
               {" "}
-              (이번 달 실현 {money(monthPnl, true)} + {shortDate(monthCut)}까지{" "}
-              {money(needToCut)})
+              · 현재 월 목표 {money(monthlyTarget)} · 실현 {money(monthPnl, true)} ·
+              월초 {money(monthStart)} 기준 · {shortDate(monthCut)}까지
             </span>
           </p>
           <button
             type="button"
             disabled={monthlyMatches || !(suggestedMonthly > 0)}
-            onClick={() =>
-              update({ monthlyTargetUsdt: Number(suggestedMonthly.toFixed(2)) })
-            }
+            onClick={() => {
+              if (
+                !window.confirm(
+                  `월 목표를 ${money(suggestedMonthly)}로 덮어쓸까요?\n지금 설정한 월 목표는 바뀌지 않고, 버튼을 누를 때만 변경됩니다.`
+                )
+              ) {
+                return;
+              }
+              update({ monthlyTargetUsdt: Number(suggestedMonthly.toFixed(2)) });
+            }}
             className="rounded-md border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-100 disabled:opacity-40"
           >
-            {monthlyMatches ? "월 목표와 같음" : "월 목표로 맞추기"}
+            {monthlyMatches ? "월 목표와 같음" : "참고값으로 월 목표 덮어쓰기"}
           </button>
         </div>
       )}
@@ -385,7 +398,7 @@ export function GoalsPanel({
             className={`${inputCls} w-full border-emerald-500/30`}
           />
           <span className="mt-0.5 block text-[11px] text-zinc-600">
-            ≈ {alt(monthlyTarget)} · {dim}일
+            ≈ {alt(monthlyTarget)} · {dim}일 · 직접 입력값(자산 변동과 무관)
           </span>
         </label>
 
@@ -429,13 +442,8 @@ export function GoalsPanel({
             value={followId}
             onChange={(e) => {
               const next = normalizeWalletFollow(e.target.value);
-              const amount = followedEquity(wallet, next);
-              update({
-                walletFollow: next,
-                ...(amount > 0
-                  ? { monthKey, monthStartEquity: amount, monthStartFollow: next }
-                  : {}),
-              });
+              // 지갑만 바꾼다. 월초 시드는 「월초 자산 다시 잡기」로만 갱신.
+              update({ walletFollow: next });
             }}
             className={`${inputCls} w-full`}
           >
@@ -473,7 +481,7 @@ export function GoalsPanel({
           disabled={!wallet || walletLoading}
           className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
         >
-          월초 자산 다시 잡기
+          월초 자산 다시 잡기 (지금 지갑 → 월초 시드)
         </button>
         {usingWallet ? (
           <label className="flex items-center gap-1.5 text-zinc-500">

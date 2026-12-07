@@ -261,7 +261,8 @@ export function buildMonthMilestones(
       expectedAtDay(mode, current, days, dailyRate, flatDaily),
       prev
     );
-    cursor = monthEnd(nextMonthStart(addDaysKst(cursor, 1)));
+    // cursor가 이미 말일이므로 +1 후 nextMonthStart를 또 하면 한 달을 건너뛴다 (12→2).
+    cursor = monthEnd(nextMonthStart(cursor));
     guard += 1;
   }
   const days = daysLeftInclusive(start, deadline);

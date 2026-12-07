@@ -161,8 +161,13 @@ export interface GoalChallengePrefs {
   startDate: string;
   /** 이번 달 키 YYYY-MM — 월초 자산 스냅샷용 */
   monthKey: string;
-  /** 해당 월 시작 시점 자산(USDT) */
+  /** 해당 월 시작 시점 자산(USDT) — 월말 목표선용. 자동 스냅 */
   monthStartEquity: number | null;
+  /**
+   * 챌린지 초기 시드 (USDT). 직접 정한 값이며 입금·수익으로 자동 변경되지 않는다.
+   * null이면 아직 미설정(월초/지갑으로 한 번 채움).
+   */
+  goalSeedUsdt: number | null;
   /** 날짜(YYYY-MM-DD) → 일일 목표 달성 여부 (자동) */
   dailyHits: Record<string, boolean>;
   /** 기한 목표 금액 (USDT) — 예: 12월까지 */
@@ -197,6 +202,8 @@ export interface GoalChallengePrefs {
   extraTracks: ExtraTrack[];
   /** 매매 복기: 하루/건당 과한 손실로 볼 한도 (USDT) */
   gameLossLimitUsdt: number;
+  /** 거래당 리스크 (%). 현재 자산 × 이 비율 = 1R */
+  tradeRiskPct: number;
 }
 
 export interface ExtraTrack {
@@ -219,6 +226,7 @@ export const DEFAULT_GOAL_CHALLENGE: GoalChallengePrefs = {
   startDate: "2026-08-11",
   monthKey: "",
   monthStartEquity: null,
+  goalSeedUsdt: null,
   dailyHits: {},
   horizonTargetUsdt: 10_000,
   horizonCurrentUsdt: null,
@@ -236,6 +244,7 @@ export const DEFAULT_GOAL_CHALLENGE: GoalChallengePrefs = {
   trackActual: {},
   extraTracks: [],
   gameLossLimitUsdt: 15,
+  tradeRiskPct: 2,
 };
 
 export function loadGoalChallenge(): GoalChallengePrefs {
@@ -259,6 +268,18 @@ export function loadGoalChallenge(): GoalChallengePrefs {
         saved.monthStartEquity == null || saved.monthStartEquity === undefined
           ? null
           : Number(saved.monthStartEquity),
+      goalSeedUsdt: (() => {
+        const rawSeed = (saved as { goalSeedUsdt?: unknown }).goalSeedUsdt;
+        if (rawSeed != null && Number(rawSeed) > 0) return Number(rawSeed);
+        // 기존 사용자: 월초 스냅이 있으면 그걸 초기 시드로 승격
+        if (
+          saved.monthStartEquity != null &&
+          Number(saved.monthStartEquity) > 0
+        ) {
+          return Number(saved.monthStartEquity);
+        }
+        return null;
+      })(),
       dailyHits:
         saved.dailyHits && typeof saved.dailyHits === "object"
           ? saved.dailyHits
@@ -312,6 +333,11 @@ export function loadGoalChallenge(): GoalChallengePrefs {
         Number(saved.gameLossLimitUsdt) > 0
           ? Number(saved.gameLossLimitUsdt)
           : DEFAULT_GOAL_CHALLENGE.gameLossLimitUsdt,
+      tradeRiskPct: (() => {
+        const n = Number((saved as { tradeRiskPct?: unknown }).tradeRiskPct);
+        if (Number.isFinite(n) && n > 0 && n <= 20) return n;
+        return DEFAULT_GOAL_CHALLENGE.tradeRiskPct;
+      })(),
     };
   } catch {
     return { ...DEFAULT_GOAL_CHALLENGE, dailyHits: {} };

@@ -68,6 +68,7 @@ export function GoalsPanel({
   const [paceTab, setPaceTab] = useState<"day" | "week" | "month">("month");
   const [showPath, setShowPath] = useState(false);
   const [paceInput, setPaceInput] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
 
   const today = kstToday();
   const monthKey = today.slice(0, 7);
@@ -98,7 +99,7 @@ export function GoalsPanel({
     return currency === "krw" ? n / fx : n;
   }
 
-  // 월이 바뀌었거나 월초 스냅이 없을 때만 한 번 잡는다. 같은 달에는 절대 자동 갱신하지 않는다.
+  // 월초 잔고 스냅(노란선용): 달 바뀌면 한 번. 초기 시드(goalSeed)는 여기서 건드리지 않는다.
   useEffect(() => {
     if (!wallet || walletLoading) return;
     onPrefsChange((p) => {
@@ -106,13 +107,15 @@ export function GoalsPanel({
       const amount = followedEquity(wallet, follow);
       if (!(amount > 0)) return p;
       const sameMonth = p.monthKey === monthKey && p.monthStartEquity != null;
-      if (sameMonth) return p;
+      const seedReady = p.goalSeedUsdt != null && p.goalSeedUsdt > 0;
+      if (sameMonth && seedReady) return p;
       return {
         ...p,
         monthKey,
         walletFollow: follow,
-        monthStartEquity: amount,
-        monthStartFollow: follow,
+        ...(sameMonth ? {} : { monthStartEquity: amount, monthStartFollow: follow }),
+        // 초기 시드는 비어 있을 때만 채운다
+        ...(seedReady ? {} : { goalSeedUsdt: amount }),
       };
     });
   }, [wallet, walletLoading, monthKey, onPrefsChange]);
@@ -126,27 +129,49 @@ export function GoalsPanel({
   const dayNum = Number(today.slice(8, 10));
   const monthDaysLeft = Math.max(1, dim - dayNum + 1);
   const monthlyTarget = Math.max(0, prefs.monthlyTargetUsdt);
+  const goalSeed =
+    prefs.goalSeedUsdt != null && prefs.goalSeedUsdt > 0
+      ? prefs.goalSeedUsdt
+      : null;
   const monthStart =
     prefs.monthKey === monthKey && prefs.monthStartEquity != null
       ? prefs.monthStartEquity
       : liveUsdt;
-  const monthEndTarget = monthStart + monthlyTarget;
-  const equityNow = liveUsdt > 0 ? liveUsdt : monthStart + monthPnl;
-  // 복리 일 목표는 ‘월초 시드 → 월말 목표’ 고정 경로. 현재 자산이 늘어도 다시 계산하지 않는다.
+  // 일·월 계획의 기준 시드: 초기 시드 우선, 없으면 월초 스냅
+  const planSeed = goalSeed ?? monthStart;
+  const monthEndTarget = planSeed + monthlyTarget;
+  const equityNow = liveUsdt > 0 ? liveUsdt : planSeed + monthPnl;
+  // 복리 일 목표: 초기/계획 시드 → (시드+월목표) 고정 경로
   const monthPlanRate =
-    paceMode === "rate" && monthStart > 0 && monthEndTarget > monthStart
-      ? compoundDailyRate(monthStart, monthEndTarget, dim)
+    paceMode === "rate" && planSeed > 0 && monthEndTarget > planSeed
+      ? compoundDailyRate(planSeed, monthEndTarget, dim)
       : 0;
   const dailyQuota =
     paceMode === "rate" && monthPlanRate > 0
-      ? monthStart * Math.pow(1 + monthPlanRate, dayNum - 1) * monthPlanRate
+      ? planSeed * Math.pow(1 + monthPlanRate, dayNum - 1) * monthPlanRate
       : monthlyTarget > 0
         ? monthlyTarget / dim
         : 0;
   const monthRate = monthPlanRate;
   const monthLeft = Math.max(0, monthlyTarget - monthPnl);
+  const riskPct = Math.min(
+    20,
+    Math.max(0.1, Number(prefs.tradeRiskPct) || 2)
+  );
+  const riskBase = equityNow > 0 ? equityNow : planSeed;
+  const riskUsdt = riskBase > 0 ? riskBase * (riskPct / 100) : 0;
   const todayHit =
     dailyQuota <= 0 ? todayPnl > 0 : todayPnl >= dailyQuota;
+
+  function setTradeRiskPct(next: number) {
+    const pct = Math.min(20, Math.max(0.1, next));
+    const base = equityNow > 0 ? equityNow : planSeed;
+    update({
+      tradeRiskPct: pct,
+      gameLossLimitUsdt:
+        base > 0 ? Number((base * (pct / 100)).toFixed(2)) : prefs.gameLossLimitUsdt,
+    });
+  }
   const todayProgress =
     dailyQuota > 0 ? (todayPnl / dailyQuota) * 100 : todayPnl > 0 ? 100 : 0;
   const monthProgress =
@@ -203,27 +228,21 @@ export function GoalsPanel({
   const horizonProgress =
     target > 0 ? (current / target) * 100 : current > 0 ? 100 : 0;
 
-  // 기한 목표 기준 ‘참고용’ 월 몫 — 월초 시드 고정이라 달 안에서 자산이 늘어도 값이 안 뛴다.
-  // 실제 월 목표(monthlyTargetUsdt)는 입력/덮어쓰기 버튼으로만 바뀐다.
+  // 장기 경로 참고값(표시만). 실전 판정은 월 목표만 쓴다.
   const monthCut = cmpDate(monthEnd(today), deadline) <= 0 ? monthEnd(today) : deadline;
-  const monthStartDate = `${monthKey}-01`;
-  const daysFromMonthStartToDeadline = daysLeftInclusive(monthStartDate, deadline);
-  const daysMonthStartToCut = daysLeftInclusive(monthStartDate, monthCut);
-  const rateFromMonthStart =
-    monthStart > 0 && target > monthStart && daysFromMonthStartToDeadline > 0
-      ? compoundDailyRate(monthStart, target, daysFromMonthStartToDeadline)
+  const seedForPath = planSeed > 0 ? planSeed : current;
+  const daysSeedToDeadline = daysLeftInclusive(start, deadline);
+  const monthOrigin = `${monthKey}-01`;
+  const pathFrom = cmpDate(start, monthOrigin) > 0 ? start : monthOrigin;
+  const daysSeedToMonthCut = daysLeftInclusive(pathFrom, monthCut);
+  const pathRateFromSeed =
+    seedForPath > 0 && target > seedForPath && daysSeedToDeadline > 0
+      ? compoundDailyRate(seedForPath, target, daysSeedToDeadline)
       : 0;
-  const needToCut =
-    done || daysMonthStartToCut <= 0 || !(monthStart > 0)
+  const stretchMonthShare =
+    daysSeedToMonthCut <= 0 || !(seedForPath > 0) || !(pathRateFromSeed > 0)
       ? 0
-      : paceMode === "rate" && rateFromMonthStart > 0
-        ? monthStart * (Math.pow(1 + rateFromMonthStart, daysMonthStartToCut) - 1)
-        : (gap / Math.max(1, daysLeftInclusive(monthStartDate, deadline))) *
-          daysMonthStartToCut;
-  const suggestedMonthly = Math.max(0, needToCut);
-  const monthlyMatches =
-    Math.abs(suggestedMonthly - monthlyTarget) < Math.max(1, suggestedMonthly * 0.005);
-  const rateFromToday = rateFromMonthStart;
+      : seedForPath * (Math.pow(1 + pathRateFromSeed, daysSeedToMonthCut) - 1);
 
   const showMilestones =
     spanOk && !done && (paceMode === "flat" ? spanDays > 0 : canRate);
@@ -289,7 +308,7 @@ export function GoalsPanel({
         </span>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tier
           title="오늘"
           tone={todayHit ? "good" : "warn"}
@@ -309,7 +328,7 @@ export function GoalsPanel({
           headline={money(monthPnl, true)}
           headlineTone={monthPnl >= 0 ? "up" : "down"}
           line={`목표 ${money(monthlyTarget)} · 남은 ${money(monthLeft)} · ${monthDaysLeft}일`}
-          sub={`월초 ${money(monthStart)} → 월말 목표 ${money(monthEndTarget)}`}
+          sub={`초기 시드 ${money(planSeed)} → 월말 목표 ${money(monthEndTarget)}`}
           progress={monthProgress}
         />
         <Tier
@@ -330,184 +349,277 @@ export function GoalsPanel({
           }
           progress={horizonProgress}
         />
+        <Tier
+          title="거래당 리스크"
+          tone="neutral"
+          badge={`${riskPct}% · 1R`}
+          headline={riskUsdt > 0 ? money(riskUsdt) : "—"}
+          headlineTone="flat"
+          line={`현재 ${money(riskBase)} × ${riskPct}%`}
+          sub={alt(riskUsdt)}
+          progress={Math.min(100, (riskPct / 5) * 100)}
+        />
       </div>
 
-      {!done && target > 0 && spanOk && (
-        paceMode === "flat" || rateFromToday > 0
-      ) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-500/25 bg-sky-500/5 px-4 py-3">
-          <p className="text-sm text-zinc-300">
-            기한 경로 참고(월초 시드 고정): 이번 달 몫{" "}
-            <span className="font-semibold tabular-nums text-sky-200">
-              {money(suggestedMonthly)}
-            </span>
-            <span className="text-zinc-500">
-              {" "}
-              · 현재 월 목표 {money(monthlyTarget)} · 실현 {money(monthPnl, true)} ·
-              월초 {money(monthStart)} 기준 · {shortDate(monthCut)}까지
-            </span>
-          </p>
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+        <span className="text-[11px] text-zinc-500">1R %</span>
+        {([1, 1.5, 2, 2.5, 3] as const).map((p) => (
           <button
+            key={p}
             type="button"
-            disabled={monthlyMatches || !(suggestedMonthly > 0)}
-            onClick={() => {
-              if (
-                !window.confirm(
-                  `월 목표를 ${money(suggestedMonthly)}로 덮어쓸까요?\n지금 설정한 월 목표는 바뀌지 않고, 버튼을 누를 때만 변경됩니다.`
-                )
-              ) {
-                return;
-              }
-              update({ monthlyTargetUsdt: Number(suggestedMonthly.toFixed(2)) });
-            }}
-            className="rounded-md border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-100 disabled:opacity-40"
+            onClick={() => setTradeRiskPct(p)}
+            className={`rounded-md border px-2.5 py-1 text-xs tabular-nums transition ${
+              Math.abs(riskPct - p) < 0.05
+                ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
+                : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
+            }`}
           >
-            {monthlyMatches ? "월 목표와 같음" : "참고값으로 월 목표 덮어쓰기"}
+            {p}%
           </button>
-        </div>
-      )}
-
-      <div className="grid gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="text-xs text-zinc-500">
-          최종 목표 금액 ({currency === "krw" ? "원" : "USDT"})
+        ))}
+        <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          직접
           <input
             type="number"
-            step={currency === "krw" ? 100_000 : 100}
-            min={0}
-            value={inputValue(prefs.horizonTargetUsdt)}
-            onChange={(e) =>
-              update({ horizonTargetUsdt: parseInput(e.target.value) })
-            }
-            className={`${inputCls} w-full border-sky-500/30`}
+            min={0.1}
+            max={20}
+            step={0.1}
+            value={riskPct}
+            onChange={(e) => setTradeRiskPct(Number(e.target.value) || 2)}
+            className="w-16 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs tabular-nums text-zinc-200"
           />
-          <span className="mt-0.5 block text-[11px] text-zinc-600">
-            ≈ {alt(target)}
-          </span>
+          %
         </label>
-
-        <label className="text-xs text-zinc-500">
-          이번 달 목표 수익 ({currency === "krw" ? "원" : "USDT"})
-          <input
-            type="number"
-            step={currency === "krw" ? 10_000 : 10}
-            min={0}
-            value={inputValue(prefs.monthlyTargetUsdt)}
-            onChange={(e) =>
-              update({ monthlyTargetUsdt: parseInput(e.target.value) })
-            }
-            className={`${inputCls} w-full border-emerald-500/30`}
-          />
-          <span className="mt-0.5 block text-[11px] text-zinc-600">
-            ≈ {alt(monthlyTarget)} · {dim}일 · 직접 입력값(자산 변동과 무관)
-          </span>
-        </label>
-
-        <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-zinc-500">
-            시작
-            <input
-              type="date"
-              value={
-                /^\d{4}-\d{2}-\d{2}$/.test(prefs.horizonStart)
-                  ? prefs.horizonStart
-                  : startSaved
-              }
-              max={deadline}
-              onChange={(e) => {
-                const v = e.target.value.trim();
-                // 빈값/무효는 무시 — 지정한 날짜가 지워져 오늘로 끌려가지 않게
-                if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
-                update({ horizonStart: v, startDate: v });
-              }}
-              className={`${inputCls} w-full`}
-            />
-            <span className="mt-0.5 block text-[11px] text-zinc-600">
-              지정하면 고정됩니다 · 현재 {start}
-            </span>
-          </label>
-          <label className="text-xs text-zinc-500">
-            기한
-            <input
-              type="date"
-              value={deadline}
-              onChange={(e) => update({ horizonDeadline: e.target.value })}
-              className={`${inputCls} w-full`}
-            />
-          </label>
-        </div>
-
-        <label className="text-xs text-zinc-500">
-          따라갈 지갑
-          <select
-            value={followId}
-            onChange={(e) => {
-              const next = normalizeWalletFollow(e.target.value);
-              // 지갑만 바꾼다. 월초 시드는 「월초 자산 다시 잡기」로만 갱신.
-              update({ walletFollow: next });
-            }}
-            className={`${inputCls} w-full`}
-          >
-            {followChoices.map((choice) => (
-              <option key={choice.id} value={choice.id}>
-                {choice.label}
-                {choice.amount > 0 ? ` · $${choice.amount.toFixed(2)}` : ""}
-              </option>
-            ))}
-            {!followChoices.some((choice) => choice.id === followId) && (
-              <option value={followId}>{walletFollowLabel(followId)}</option>
-            )}
-          </select>
-          <span className="mt-0.5 block text-[11px] text-zinc-600">
-            {walletLoading
-              ? "지갑 불러오는 중…"
-              : usingWallet
-                ? `지금 금액 = ${walletFollowLabel(followId)} ${money(liveUsdt)}`
-                : `지금 금액은 직접 입력 ${money(current)}`}
-          </span>
-        </label>
+        <span className="text-[11px] text-zinc-600">
+          → 손절 한도 {money(riskUsdt)} ({alt(riskUsdt)})
+        </span>
       </div>
 
-      <div className="flex flex-wrap gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+        <p className="text-[12px] leading-relaxed text-zinc-500">
+          <span className="text-zinc-300">초기 {money(planSeed)}</span>
+          <span className="text-zinc-700"> · </span>
+          <span className="text-zinc-300">월 +{money(monthlyTarget)}</span>
+          <span className="text-zinc-700"> · </span>
+          <span className="text-zinc-300">최종 {money(target)}</span>
+          <span className="text-zinc-700"> · </span>
+          <span className="text-zinc-300">
+            {shortDate(start)} → {shortDate(deadline)}
+          </span>
+          <span className="text-zinc-700"> · </span>
+          <span className="text-zinc-400">{walletFollowLabel(followId)}</span>
+          <span className="text-zinc-700"> · </span>
+          <span className="text-amber-200/80">
+            1R {riskPct}% = {money(riskUsdt)}
+          </span>
+        </p>
         <button
           type="button"
-          onClick={() => {
-            if (!wallet) return;
-            update({
-              monthKey,
-              monthStartEquity: followedEquity(wallet, followId),
-              monthStartFollow: followId,
-            });
-          }}
-          disabled={!wallet || walletLoading}
-          className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+          onClick={() => setShowSettings((v) => !v)}
+          className={`rounded-md border px-3 py-1.5 text-xs transition ${
+            showSettings
+              ? "border-zinc-500 bg-zinc-800 text-zinc-100"
+              : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
+          }`}
         >
-          월초 자산 다시 잡기 (지금 지갑 → 월초 시드)
+          {showSettings ? "설정 닫기" : "설정 수정"}
         </button>
-        {usingWallet ? (
-          <label className="flex items-center gap-1.5 text-zinc-500">
-            지금 금액 직접
-            <input
-              type="number"
-              min={0}
-              placeholder={inputValue(liveUsdt).toString()}
-              onBlur={(e) => {
-                if (e.target.value.trim() === "") return;
-                update({ horizonCurrentUsdt: parseInput(e.target.value) });
-                e.target.value = "";
-              }}
-              className="w-28 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
-            />
-          </label>
-        ) : (
-          <button
-            type="button"
-            onClick={() => update({ horizonCurrentUsdt: null })}
-            className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-400 hover:text-zinc-200"
-          >
-            지금 금액을 지갑으로
-          </button>
-        )}
       </div>
+
+      {showSettings && (
+        <>
+          {!done && target > 0 && spanOk && stretchMonthShare > 0 && (
+            <p className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-4 py-2.5 text-[12px] leading-relaxed text-zinc-500">
+              실전은{" "}
+              <span className="text-zinc-300">월 목표 {money(monthlyTarget)}</span>
+              만 보면 됩니다. 장기 {money(target)} 경로를 초기 시드{" "}
+              {money(seedForPath)}부터 직선으로 잡으면 {shortDate(monthCut)}까지
+              이론상 {money(stretchMonthShare)}가 나오지만, 그 숫자가 월 목표를
+              바꾸지는 않습니다.
+            </p>
+          )}
+
+          <div className="grid gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="text-xs text-zinc-500">
+              초기 시드 ({currency === "krw" ? "원" : "USDT"})
+              <input
+                type="number"
+                step={currency === "krw" ? 10_000 : 1}
+                min={0}
+                value={inputValue(goalSeed ?? planSeed)}
+                onChange={(e) =>
+                  update({ goalSeedUsdt: parseInput(e.target.value) })
+                }
+                className={`${inputCls} w-full border-violet-500/30`}
+              />
+              <span className="mt-0.5 block text-[11px] text-zinc-600">
+                ≈ {alt(goalSeed ?? planSeed)} · 직접 고정(입금·수익과 무관)
+              </span>
+            </label>
+
+            <label className="text-xs text-zinc-500">
+              최종 목표 금액 ({currency === "krw" ? "원" : "USDT"})
+              <input
+                type="number"
+                step={currency === "krw" ? 100_000 : 100}
+                min={0}
+                value={inputValue(prefs.horizonTargetUsdt)}
+                onChange={(e) =>
+                  update({ horizonTargetUsdt: parseInput(e.target.value) })
+                }
+                className={`${inputCls} w-full border-sky-500/30`}
+              />
+              <span className="mt-0.5 block text-[11px] text-zinc-600">
+                ≈ {alt(target)}
+              </span>
+            </label>
+
+            <label className="text-xs text-zinc-500">
+              이번 달 목표 수익 ({currency === "krw" ? "원" : "USDT"})
+              <input
+                type="number"
+                step={currency === "krw" ? 10_000 : 10}
+                min={0}
+                value={inputValue(prefs.monthlyTargetUsdt)}
+                onChange={(e) =>
+                  update({ monthlyTargetUsdt: parseInput(e.target.value) })
+                }
+                className={`${inputCls} w-full border-emerald-500/30`}
+              />
+              <span className="mt-0.5 block text-[11px] text-zinc-600">
+                ≈ {alt(monthlyTarget)} · {dim}일 · 직접 입력값(자산 변동과 무관)
+              </span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-xs text-zinc-500">
+                시작
+                <input
+                  type="date"
+                  value={
+                    /^\d{4}-\d{2}-\d{2}$/.test(prefs.horizonStart)
+                      ? prefs.horizonStart
+                      : startSaved
+                  }
+                  max={deadline}
+                  onChange={(e) => {
+                    const v = e.target.value.trim();
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+                    update({ horizonStart: v, startDate: v });
+                  }}
+                  className={`${inputCls} w-full`}
+                />
+                <span className="mt-0.5 block text-[11px] text-zinc-600">
+                  지정하면 고정됩니다 · 현재 {start}
+                </span>
+              </label>
+              <label className="text-xs text-zinc-500">
+                기한
+                <input
+                  type="date"
+                  value={deadline}
+                  onChange={(e) => update({ horizonDeadline: e.target.value })}
+                  className={`${inputCls} w-full`}
+                />
+              </label>
+            </div>
+
+            <label className="text-xs text-zinc-500">
+              따라갈 지갑
+              <select
+                value={followId}
+                onChange={(e) => {
+                  const next = normalizeWalletFollow(e.target.value);
+                  update({ walletFollow: next });
+                }}
+                className={`${inputCls} w-full`}
+              >
+                {followChoices.map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.label}
+                    {choice.amount > 0 ? ` · $${choice.amount.toFixed(2)}` : ""}
+                  </option>
+                ))}
+                {!followChoices.some((choice) => choice.id === followId) && (
+                  <option value={followId}>
+                    {walletFollowLabel(followId)}
+                  </option>
+                )}
+              </select>
+              <span className="mt-0.5 block text-[11px] text-zinc-600">
+                {walletLoading
+                  ? "지갑 불러오는 중…"
+                  : usingWallet
+                    ? `지금 금액 = ${walletFollowLabel(followId)} ${money(liveUsdt)}`
+                    : `지금 금액은 직접 입력 ${money(current)}`}
+              </span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                if (!wallet) return;
+                const amount = followedEquity(wallet, followId);
+                update({
+                  monthKey,
+                  monthStartEquity: amount,
+                  monthStartFollow: followId,
+                });
+              }}
+              disabled={!wallet || walletLoading}
+              className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+              title="그래프 월말 목표선용. 초기 시드는 바꾸지 않습니다."
+            >
+              이번 달 월초 잔고만 다시 잡기
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!wallet) return;
+                const amount = followedEquity(wallet, followId);
+                if (
+                  !window.confirm(
+                    `초기 시드를 지금 지갑 ${money(amount)}로 바꿀까요?`
+                  )
+                ) {
+                  return;
+                }
+                update({ goalSeedUsdt: amount });
+              }}
+              disabled={!wallet || walletLoading}
+              className="rounded-md border border-violet-500/40 px-3 py-1.5 text-violet-200/90 hover:bg-violet-500/10 disabled:opacity-40"
+            >
+              지금 지갑 → 초기 시드
+            </button>
+            {usingWallet ? (
+              <label className="flex items-center gap-1.5 text-zinc-500">
+                지금 금액 직접
+                <input
+                  type="number"
+                  min={0}
+                  placeholder={inputValue(liveUsdt).toString()}
+                  onBlur={(e) => {
+                    if (e.target.value.trim() === "") return;
+                    update({ horizonCurrentUsdt: parseInput(e.target.value) });
+                    e.target.value = "";
+                  }}
+                  className="w-28 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
+                />
+              </label>
+            ) : (
+              <button
+                type="button"
+                onClick={() => update({ horizonCurrentUsdt: null })}
+                className="rounded-md border border-zinc-700 px-3 py-1.5 text-zinc-400 hover:text-zinc-200"
+              >
+                지금 금액을 지갑으로
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       {!spanOk && (
         <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-100/90">

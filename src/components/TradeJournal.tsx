@@ -35,7 +35,6 @@ import { AlarmSettingsButton } from "./AlarmSettingsButton";
 import { AlarmToastHost } from "./AlarmToastHost";
 import { AlertsPanel } from "./AlertsPanel";
 import { HlTradersPanel } from "./HlTradersPanel";
-import { SentimentCandlesPanel } from "./SentimentCandlesPanel";
 import {
   checkHlEntries,
   checkNewTradeFills,
@@ -83,8 +82,7 @@ type Tab =
   | "mindset"
   | "screener"
   | "alerts"
-  | "hl-traders"
-  | "sentiment";
+  | "hl-traders";
 /** 스크리너 탭 허브 */
 type ScreenerHubView = "scan" | "perf";
 /** 스크리너(scan) 안에서 고르는 화면 */
@@ -138,7 +136,6 @@ const TAB_IDS: Tab[] = [
   "screener",
   "alerts",
   "hl-traders",
-  "sentiment",
 ];
 
 /** 예전에 따로 있던 탭은 합친 탭으로 연다. */
@@ -146,6 +143,7 @@ function migrateTab(saved: string): Tab {
   if (saved === "chart") return "review";
   if (saved === "cash" || saved === "live") return "overview";
   if (saved === "posts" || saved === "bookmarks") return "mindset";
+  if (saved === "sentiment") return "market";
   if (
     saved === "paper" ||
     saved === "demand-supply" ||
@@ -714,7 +712,6 @@ export function TradeJournal() {
             ["market", "시장 현황"],
             ["screener", "스크리너"],
             ["hl-traders", "HL 트레이더"],
-            ["sentiment", "감정 캔들"],
             ["alerts", "알림"],
             ["mindset", "마인드·글"],
           ] as const
@@ -771,7 +768,7 @@ export function TradeJournal() {
 
       {tab === "market" && (
         <div className="space-y-6">
-          <Section title="주식 · 코스피">
+          <Section title="주식 · 한국·미국">
             <StockMarketPanel />
           </Section>
           <Section title="코인 시장">
@@ -995,12 +992,6 @@ export function TradeJournal() {
       {tab === "hl-traders" && (
         <Section title="Hyperliquid 트레이더">
           <HlTradersPanel />
-        </Section>
-      )}
-
-      {tab === "sentiment" && (
-        <Section title="커뮤니티 감정 캔들">
-          <SentimentCandlesPanel />
         </Section>
       )}
 

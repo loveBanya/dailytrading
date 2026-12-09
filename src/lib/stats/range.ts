@@ -15,6 +15,22 @@ export function shiftIsoDate(iso: string, days: number): string {
   return d.toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
 }
 
+/** YYYY-MM → 그 달 1일~말일 (한국 달력) */
+export function monthBounds(yyyyMm: string): { from: string; to: string } {
+  const [y, m] = yyyyMm.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    from: `${yyyyMm}-01`,
+    to: `${yyyyMm}-${String(last).padStart(2, "0")}`,
+  };
+}
+
+export function monthChipLabel(yyyyMm: string): string {
+  const m = Number(yyyyMm.slice(5, 7));
+  const y = yyyyMm.slice(0, 4);
+  return `${y.slice(2)}/${m}월`;
+}
+
 /** 해당 날짜 00:00 KST를 UTC ISO로 바꾼다. */
 export function kstDayStartIso(day: string): string {
   return new Date(`${day}T00:00:00+09:00`).toISOString();

@@ -18,6 +18,8 @@ import {
   SCENARIO_ENTRY_FROM,
   seoulToday,
   shiftIsoDate,
+  monthBounds,
+  monthChipLabel,
 } from "@/lib/stats/range";
 import {
   formatDuration,
@@ -67,7 +69,14 @@ interface StatsPanelsProps {
   onCurrencyChange?: (next: DisplayCurrency) => void;
 }
 
-type StatsPeriod = "all" | "since" | "before" | "d7" | "d30" | "custom";
+type StatsPeriod =
+  | "all"
+  | "month"
+  | "since"
+  | "before"
+  | "d7"
+  | "d30"
+  | "custom";
 
 /** USDT 합계와, 원화로 적은 입출금은 원래 원화로 더한 합계 */
 interface FlowTotals {
@@ -81,6 +90,7 @@ interface FlowTotals {
 
 const PERIODS: { id: StatsPeriod; label: string }[] = [
   { id: "all", label: "전체" },
+  { id: "month", label: "월별" },
   { id: "since", label: "10/1 이후" },
   { id: "before", label: "10/1 이전" },
   { id: "d7", label: "최근 7일" },
@@ -99,9 +109,22 @@ function resolveStatsRange(
   period: StatsPeriod,
   customFrom: string,
   customTo: string,
-  today: string
+  today: string,
+  monthKey: string
 ): { from?: string; to?: string; label: string; ready: boolean } {
   if (period === "all") return { label: "전체", ready: true };
+  if (period === "month") {
+    if (!/^\d{4}-\d{2}$/.test(monthKey)) {
+      return { label: "월별", ready: false };
+    }
+    const { from, to } = monthBounds(monthKey);
+    return {
+      from,
+      to,
+      label: `${monthChipLabel(monthKey)} · ${from} ~ ${to}`,
+      ready: true,
+    };
+  }
   if (period === "since") {
     return {
       from: SCENARIO_ENTRY_FROM,
@@ -148,6 +171,7 @@ export function StatsPanels({
   const [period, setPeriod] = useState<StatsPeriod>("all");
   const [customFrom, setCustomFrom] = useState(SCENARIO_ENTRY_FROM);
   const [customTo, setCustomTo] = useState("");
+  const [monthKey, setMonthKey] = useState(() => seoulToday().slice(0, 7));
   const [remote, setRemote] = useState<StatsPayload | null>(null);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -155,8 +179,32 @@ export function StatsPanels({
   const [flowsLoading, setFlowsLoading] = useState(true);
 
   const today = seoulToday();
-  const range = resolveStatsRange(period, customFrom, customTo, today);
+  const monthOptions = useMemo(() => {
+    const keys = new Set<string>();
+    for (const m of monthly) keys.add(m.month);
+    for (const d of daily) keys.add(d.date.slice(0, 7));
+    keys.add(today.slice(0, 7));
+    return [...keys].sort((a, b) => b.localeCompare(a));
+  }, [monthly, daily, today]);
+
+  useEffect(() => {
+    if (monthOptions.length === 0) return;
+    if (!monthOptions.includes(monthKey)) setMonthKey(monthOptions[0]!);
+  }, [monthOptions, monthKey]);
+
+  const range = resolveStatsRange(
+    period,
+    customFrom,
+    customTo,
+    today,
+    monthKey
+  );
   const ranged = period !== "all";
+
+  function selectMonth(next: string) {
+    setMonthKey(next);
+    setPeriod("month");
+  }
 
   useEffect(() => {
     if (!ranged || !range.ready) {
@@ -258,6 +306,9 @@ export function StatsPanels({
               onClick={() => {
                 setPeriod(item.id);
                 if (item.id === "custom" && !customTo) setCustomTo(today);
+                if (item.id === "month" && !monthOptions.includes(monthKey)) {
+                  setMonthKey(monthOptions[0] ?? today.slice(0, 7));
+                }
               }}
               className={`rounded-full border px-3 py-1 text-xs ${
                 period === item.id
@@ -273,6 +324,24 @@ export function StatsPanels({
             <CurrencyToggle value={currency} onChange={onCurrencyChange} />
           )}
         </div>
+        {period === "month" && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {monthOptions.map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => selectMonth(m)}
+                className={`rounded-md border px-2.5 py-1 text-xs tabular-nums ${
+                  monthKey === m
+                    ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
+                    : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {monthChipLabel(m)}
+              </button>
+            ))}
+          </div>
+        )}
         {period === "custom" && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <input
@@ -292,11 +361,14 @@ export function StatsPanels({
         )}
         <p className="mt-2 text-[11px] text-zinc-600">
           {ranged && range.ready ? `${range.label} · ` : ""}
-          기간은 포지션을 연 날(한국시간)입니다. 10/1 이후가 시나리오 매매입니다.
+          기간은 포지션을 연 날(한국시간)입니다. 월별을 고르거나 10/1 이후
+          시나리오 구간을 볼 수 있습니다.
         </p>
       </div>
-      {period === "custom" && !range.ready ? (
-        <p className="text-sm text-zinc-500">시작일과 종료일을 고르세요.</p>
+      {(period === "custom" || period === "month") && !range.ready ? (
+        <p className="text-sm text-zinc-500">
+          {period === "month" ? "볼 달을 고르세요." : "시작일과 종료일을 고르세요."}
+        </p>
       ) : (
         <StatsBody
           overall={view.overall}
@@ -309,6 +381,8 @@ export function StatsPanels({
           emptyHint={
             ranged ? "이 기간에 연 포지션이 없습니다." : undefined
           }
+          onSelectMonth={selectMonth}
+          selectedMonth={period === "month" ? monthKey : null}
           equityDaily={equityDaily ?? daily}
           equityTotalPnl={equityTotalPnl}
           wallet={wallet}
@@ -340,10 +414,14 @@ function StatsBody({
   currency = "krw",
   flows = null,
   flowsLoading = false,
+  onSelectMonth,
+  selectedMonth = null,
 }: StatsPanelsProps & {
   emptyHint?: string;
   flows?: FlowTotals | null;
   flowsLoading?: boolean;
+  onSelectMonth?: (month: string) => void;
+  selectedMonth?: string | null;
 }) {
   if (loading) {
     return <p className="text-sm text-zinc-500">통계를 불러오는 중…</p>;
@@ -508,7 +586,14 @@ function StatsBody({
       />
 
       <div>
-        <h3 className="mb-3 text-sm font-medium text-zinc-300">월별 매매</h3>
+        <h3 className="mb-3 text-sm font-medium text-zinc-300">
+          월별 매매
+          {onSelectMonth ? (
+            <span className="ml-2 text-[11px] font-normal text-zinc-600">
+              행을 누르면 그달 통계로 전환
+            </span>
+          ) : null}
+        </h3>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead>
@@ -524,7 +609,19 @@ function StatsBody({
             </thead>
             <tbody>
               {monthly.map((m) => (
-                <tr key={m.month} className="border-b border-zinc-800/60">
+                <tr
+                  key={m.month}
+                  className={`border-b border-zinc-800/60 ${
+                    onSelectMonth
+                      ? "cursor-pointer hover:bg-zinc-900/60"
+                      : ""
+                  } ${
+                    selectedMonth === m.month ? "bg-sky-500/10" : ""
+                  }`}
+                  onClick={
+                    onSelectMonth ? () => onSelectMonth(m.month) : undefined
+                  }
+                >
                   <td className="py-2.5 text-zinc-200">{m.label}</td>
                   <td className="py-2.5 tabular-nums text-zinc-400">
                     {m.trades}

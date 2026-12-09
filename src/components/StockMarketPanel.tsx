@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { KospiOutlook, StockQuote } from "@/lib/market/stocks";
+import {
+  stockRegion,
+  type KospiOutlook,
+  type StockQuote,
+} from "@/lib/market/stocks";
 import type {
   KrStockQuote,
   MarketFlow,
@@ -210,31 +214,48 @@ export function StockMarketPanel() {
       </div>
       {error && <p className="text-sm text-amber-300/80">{error}</p>}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {quotes.map((q) => (
-          <div
-            key={q.symbol}
-            className="rounded-md border border-zinc-800/80 bg-zinc-950/40 px-3 py-2.5"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-zinc-200">{q.label}</span>
-              <span
-                className={`text-xs tabular-nums ${
-                  q.changePct >= 0 ? "text-emerald-400" : "text-rose-400"
-                }`}
-              >
-                {signed(q.changePct)}
-              </span>
+      {(
+        [
+          ["us", "미국 시장"],
+          ["kr", "한국 시장"],
+        ] as const
+      ).map(([region, title]) => {
+        const rows = quotes.filter((q) => stockRegion(q.symbol) === region);
+        if (rows.length === 0) return null;
+        return (
+          <div key={region} className="space-y-2">
+            <p className="text-sm font-medium text-zinc-200">{title}</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+              {rows.map((q) => (
+                <div
+                  key={q.symbol}
+                  className="rounded-md border border-zinc-800/80 bg-zinc-950/40 px-3 py-2.5"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-sm font-medium text-zinc-200">
+                      {q.label}
+                    </span>
+                    <span
+                      className={`shrink-0 text-xs tabular-nums ${
+                        q.changePct >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {signed(q.changePct)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-lg font-semibold tabular-nums text-zinc-50">
+                    {priceText(q)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-zinc-600">
+                    전일 {priceText({ ...q, price: q.prevClose })} ·{" "}
+                    {whenText(q.time)}
+                  </p>
+                </div>
+              ))}
             </div>
-            <p className="mt-1 text-lg font-semibold tabular-nums text-zinc-50">
-              {priceText(q)}
-            </p>
-            <p className="mt-0.5 text-[10px] text-zinc-600">
-              전일 {priceText({ ...q, price: q.prevClose })} · {whenText(q.time)}
-            </p>
           </div>
-        ))}
-      </div>
+        );
+      })}
 
       {flows?.quotes && flows.quotes.length > 0 && (
         <div className="space-y-2">

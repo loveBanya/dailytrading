@@ -26,16 +26,29 @@ export interface StockQuote {
   bars: DailyBar[];
 }
 
-export const MARKET_STOCKS: { symbol: string; label: string }[] = [
-  { symbol: "^KS11", label: "코스피" },
-  { symbol: "SOXL", label: "SOXL 반도체 3배" },
-  { symbol: "SOXX", label: "SOXX 반도체" },
-  { symbol: "SOXS", label: "SOXS 반도체 3배 숏" },
-  { symbol: "EWY", label: "EWY 한국" },
-  { symbol: "^IXIC", label: "나스닥" },
-  { symbol: "NQ=F", label: "나스닥 선물" },
-  { symbol: "KRW=X", label: "달러/원" },
+export type MarketRegion = "kr" | "us";
+
+export const MARKET_STOCKS: {
+  symbol: string;
+  label: string;
+  region: MarketRegion;
+}[] = [
+  { symbol: "^KS11", label: "코스피", region: "kr" },
+  { symbol: "EWY", label: "EWY 한국", region: "kr" },
+  { symbol: "KRW=X", label: "달러/원", region: "kr" },
+  { symbol: "^DJI", label: "다우", region: "us" },
+  { symbol: "^GSPC", label: "S&P 500", region: "us" },
+  { symbol: "^IXIC", label: "나스닥", region: "us" },
+  { symbol: "NQ=F", label: "나스닥 선물", region: "us" },
+  { symbol: "^VIX", label: "VIX 공포지수", region: "us" },
+  { symbol: "SOXX", label: "SOXX 반도체", region: "us" },
+  { symbol: "SOXL", label: "SOXL 반도체 3배", region: "us" },
+  { symbol: "SOXS", label: "SOXS 반도체 3배 숏", region: "us" },
 ];
+
+export function stockRegion(symbol: string): MarketRegion {
+  return MARKET_STOCKS.find((s) => s.symbol === symbol)?.region ?? "us";
+}
 
 interface YahooChart {
   chart: {

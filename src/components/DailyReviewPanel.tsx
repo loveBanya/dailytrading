@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Trade } from "@/lib/exchanges/types";
 import { dayKeyKst } from "@/lib/stats/compute";
-import { DailyReviewNote } from "./DailyReviewNote";
 import { FAVORITE_TAG, isFavorite, isReviewed, ReviewTradeCard } from "./ReviewTradeCard";
 
 type Mode = "day" | "review" | "favorite";
@@ -144,7 +143,10 @@ export function DailyReviewPanel({
     const impulse = current.trades.filter((t) => styleOf(t) === "뇌동").length;
     const unmarked = current.trades.length - principle - impulse;
     const big = current.trades.filter(isBigLoss).length;
-    return { wins, losses, fee, principle, impulse, unmarked, big };
+    const needsReview = current.trades.filter(
+      (t) => !(Number(t.comment_count) > 0)
+    ).length;
+    return { wins, losses, fee, principle, impulse, unmarked, big, needsReview };
   }, [current, isBigLoss]);
 
   const card = (trade: Trade) => (
@@ -292,11 +294,16 @@ export function DailyReviewPanel({
                 {summary.big > 0 && (
                   <span className="text-rose-300">과한 손실 {summary.big}건</span>
                 )}
+                {summary.needsReview > 0 ? (
+                  <span className="text-amber-300">
+                    복기 필요 {summary.needsReview}건
+                  </span>
+                ) : (
+                  <span className="text-emerald-400/80">복기 완료</span>
+                )}
               </div>
             </div>
           )}
-
-          {current && <DailyReviewNote day={current.day} />}
 
           {current?.trades.map(card)}
         </>

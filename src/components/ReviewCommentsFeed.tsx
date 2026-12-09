@@ -4,6 +4,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Trade } from "@/lib/exchanges/types";
 import { formatKst, formatPnl } from "@/lib/utils/format";
 import { exchangeLabel } from "@/lib/utils/labels";
+import { RichBodyView } from "./RichBodyEditor";
+
+function looksHtml(body: string): boolean {
+  return /<[a-z][\s\S]*>/i.test(body);
+}
+
+function plainPreview(body: string): string {
+  return body
+    .replace(/<img\b[^>]*>/gi, " [이미지] ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 interface FeedComment {
   id: string;
@@ -45,7 +59,7 @@ export function ReviewCommentsFeed({
       if (data.error) throw new Error(data.error);
       setItems(data.comments ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "댓글 불러오기 실패");
+      setError(err instanceof Error ? err.message : "코멘트 불러오기 실패");
     } finally {
       setLoading(false);
     }
@@ -61,7 +75,7 @@ export function ReviewCommentsFeed({
       const trade = tradeMap.get(c.trade_id);
       if (!needle) return true;
       const hay = [
-        c.body,
+        plainPreview(c.body),
         trade?.symbol,
         trade?.side,
         trade?.exchange,
@@ -77,9 +91,9 @@ export function ReviewCommentsFeed({
     <div className="mb-6 space-y-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-100">댓글 모아보기</h3>
+          <h3 className="text-sm font-semibold text-zinc-100">복기 코멘트 모아보기</h3>
           <p className="mt-0.5 text-xs text-zinc-500">
-            매매 일지에 단 댓글입니다. 클릭하면 해당 매매 기록으로 이동합니다.
+            매매별 복기 코멘트입니다. 클릭하면 해당 매매로 이동합니다.
           </p>
         </div>
         <button
@@ -94,7 +108,7 @@ export function ReviewCommentsFeed({
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="댓글·코인 검색"
+        placeholder="코멘트·코인 검색"
         className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-emerald-500/50"
       />
 
@@ -109,7 +123,7 @@ export function ReviewCommentsFeed({
       {!loading && !error && filtered.length === 0 && (
         <p className="py-6 text-center text-xs text-zinc-500">
           {items.length === 0
-            ? "아직 매매 일지 댓글이 없습니다."
+            ? "아직 복기 코멘트가 없습니다."
             : "검색 결과가 없습니다."}
         </p>
       )}
@@ -166,11 +180,17 @@ export function ReviewCommentsFeed({
                     {formatKst(c.created_at)} KST
                   </span>
                 </div>
-                <p className="line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">
-                  {c.body}
-                </p>
+                {looksHtml(c.body) ? (
+                  <div className="line-clamp-4 max-h-28 overflow-hidden text-sm text-zinc-300 [&_img]:my-1 [&_img]:max-h-16 [&_img]:max-w-[40%]">
+                    <RichBodyView html={c.body} />
+                  </div>
+                ) : (
+                  <p className="line-clamp-3 whitespace-pre-wrap text-sm text-zinc-300">
+                    {c.body}
+                  </p>
+                )}
                 <span className="text-[10px] text-zinc-600">
-                  클릭하면 매매 일지로 이동
+                  클릭하면 해당 매매로 이동
                 </span>
               </button>
             </li>

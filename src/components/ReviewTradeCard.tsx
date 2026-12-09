@@ -91,15 +91,17 @@ export function ReviewTradeCard({
   const [style, setStyle] = useState<TradeStyle>(styleOf(trade));
   const [isReview, setIsReview] = useState(isReviewed(trade));
   const [starred, setStarred] = useState(isFavorite(trade));
+  const [commentCount, setCommentCount] = useState(trade.comment_count ?? 0);
   const [seenTrade, setSeenTrade] = useState(trade);
   if (seenTrade !== trade) {
     setSeenTrade(trade);
     setIsReview(isReviewed(trade));
     setStarred(isFavorite(trade));
     setStyle(styleOf(trade));
+    setCommentCount(trade.comment_count ?? 0);
   }
   const [memoOpen, setMemoOpen] = useState(false);
-  const [commentCount, setCommentCount] = useState(trade.comment_count ?? 0);
+  const needsReview = commentCount <= 0;
   const [saving, setSaving] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
@@ -272,6 +274,11 @@ export function ReviewTradeCard({
               과한 손실
             </span>
           )}
+          {needsReview && (
+            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200">
+              복기 필요
+            </span>
+          )}
         </div>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs text-zinc-400">
           <span>{exchangeLabel(trade.exchange)}</span>
@@ -432,9 +439,15 @@ export function ReviewTradeCard({
         <button
           type="button"
           onClick={() => setMemoOpen((v) => !v)}
-          className="ml-auto rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-400 hover:text-zinc-200"
+          className={`ml-auto rounded-md border px-2.5 py-1 text-xs transition ${
+            needsReview
+              ? "border-amber-500/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+              : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
+          }`}
         >
-          코멘트 {commentCount > 0 ? `(${commentCount})` : ""} {memoOpen ? "▲" : "▼"}
+          {needsReview
+            ? `복기 필요 ${memoOpen ? "▲" : "▼"}`
+            : `복기 (${commentCount}) ${memoOpen ? "▲" : "▼"}`}
         </button>
       </div>
       {memoOpen && (
@@ -442,7 +455,12 @@ export function ReviewTradeCard({
           <TradeComments
             tradeId={trade.id}
             legacyNotes={trade.notes}
-            onCountChange={setCommentCount}
+            onCountChange={(n) => {
+              setCommentCount(n);
+              if ((trade.comment_count ?? 0) !== n) {
+                onUpdated?.({ ...trade, comment_count: n });
+              }
+            }}
           />
         </div>
       )}

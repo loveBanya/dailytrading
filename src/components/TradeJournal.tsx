@@ -759,7 +759,7 @@ export function TradeJournal() {
           )}
           <details className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
             <summary className="cursor-pointer text-sm text-zinc-400">
-              댓글 모아보기 · 누르면 그 매매 카드로 갑니다
+              복기 코멘트 모아보기 · 누르면 그 매매 카드로 갑니다
             </summary>
             <div className="mt-3">
               <ReviewCommentsFeed trades={trades} onOpenTrade={focusTrade} />

@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { richBodyIsEmpty, sanitizeRichHtml } from "@/lib/utils/rich-body";
+import { RichBodyEditor, RichBodyView } from "./RichBodyEditor";
 
 export interface TradeComment {
   id: string;
@@ -18,6 +20,21 @@ interface TradeCommentsProps {
   onCountChange?: (count: number) => void;
   /** 등록/수정/삭제 후 — 검색 인덱스 갱신용 */
   onMutated?: () => void;
+}
+
+function looksHtml(body: string): boolean {
+  return /<[a-z][\s\S]*>/i.test(body);
+}
+
+function CommentBody({ body }: { body: string }) {
+  if (looksHtml(body)) {
+    return <RichBodyView html={body} className="text-zinc-200" />;
+  }
+  return (
+    <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
+      {body}
+    </p>
+  );
 }
 
 export function TradeComments({
@@ -48,7 +65,6 @@ export function TradeComments({
       if (data.error) throw new Error(data.error);
       let list = data.comments ?? [];
 
-      // 예전 notes가 있고 댓글이 없으면 한 번 이전
       if (list.length === 0 && legacyNotes?.trim()) {
         const mig = await fetch("/api/trades/comments", {
           method: "POST",
@@ -64,7 +80,6 @@ export function TradeComments({
         };
         if (!migData.error && migData.comment) {
           list = [migData.comment];
-          // 예전 notes 비우기
           await fetch("/api/trades", {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -96,8 +111,9 @@ export function TradeComments({
     [comments]
   );
 
-  async function postComment(body: string, parentId?: string | null) {
-    if (!body.trim()) return;
+  async function postComment(raw: string, parentId?: string | null) {
+    const body = sanitizeRichHtml(raw);
+    if (richBodyIsEmpty(body)) return;
     setBusy(true);
     setError(null);
     try {
@@ -106,7 +122,7 @@ export function TradeComments({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tradeId,
-          body: body.trim(),
+          body,
           parentId: parentId ?? null,
         }),
       });
@@ -128,13 +144,14 @@ export function TradeComments({
   }
 
   async function saveEdit(id: string) {
-    if (!editDraft.trim()) return;
+    const body = sanitizeRichHtml(editDraft);
+    if (richBodyIsEmpty(body)) return;
     setBusy(true);
     try {
       const res = await fetch("/api/trades/comments", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, body: editDraft.trim() }),
+        body: JSON.stringify({ id, body }),
       });
       const data = (await res.json()) as { error?: string };
       if (data.error) throw new Error(data.error);
@@ -169,9 +186,14 @@ export function TradeComments({
   return (
     <div className="border-t border-zinc-800 px-5 py-4">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-xs font-medium text-zinc-400">
-          코멘트 {comments.length > 0 ? `(${comments.length})` : ""}
-        </h3>
+        <div>
+          <h3 className="text-xs font-medium text-zinc-400">
+            복기 코멘트 {comments.length > 0 ? `(${comments.length})` : ""}
+          </h3>
+          <p className="mt-0.5 text-[11px] text-zinc-600">
+            이 매매에 대한 복기. 이미지 붙여넣기·답글·수정 가능.
+          </p>
+        </div>
       </div>
 
       {loading && (
@@ -221,26 +243,27 @@ export function TradeComments({
             }}
             onDeleteReply={(id) => void remove(id)}
             onSaveReplyEdit={() => void saveEdit(editingId!)}
+            onError={setError}
           />
         ))}
 
         {!loading && roots.length === 0 && !error && (
-          <p className="text-xs text-zinc-600">아직 코멘트가 없습니다.</p>
+          <p className="text-xs text-zinc-600">아직 복기 코멘트가 없습니다.</p>
         )}
       </div>
 
       <div className="rounded-md border border-zinc-800 bg-zinc-950/50 p-3">
-        <textarea
+        <RichBodyEditor
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={2}
-          placeholder="새 코멘트를 입력하세요…"
-          className="w-full resize-y rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-500/50"
+          onChange={setDraft}
+          minHeight={100}
+          onError={setError}
+          placeholder="이 매매 복기… 잘한 점 / 실수 / 다음에 할 것. 이미지는 Ctrl+V 또는 「이미지 넣기」"
         />
         <div className="mt-2 flex justify-end">
           <button
             type="button"
-            disabled={busy || !draft.trim()}
+            disabled={busy || richBodyIsEmpty(draft)}
             onClick={() => void postComment(draft)}
             className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
           >
@@ -272,6 +295,7 @@ function CommentItem({
   onEditReply,
   onDeleteReply,
   onSaveReplyEdit,
+  onError,
 }: {
   comment: TradeComment;
   replies: TradeComment[];
@@ -292,23 +316,24 @@ function CommentItem({
   onEditReply: (c: TradeComment) => void;
   onDeleteReply: (id: string) => void;
   onSaveReplyEdit: () => void;
+  onError: (msg: string) => void;
 }) {
   return (
     <div className="rounded-md border border-zinc-800/80 bg-zinc-950/30 px-3 py-2.5">
       {editingId === comment.id ? (
         <div>
-          <textarea
+          <RichBodyEditor
             value={editDraft}
-            onChange={(e) => onEditDraftChange(e.target.value)}
-            rows={2}
-            className="w-full resize-y rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-500/50"
+            onChange={onEditDraftChange}
+            minHeight={100}
+            onError={onError}
           />
           <div className="mt-1.5 flex gap-2">
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || richBodyIsEmpty(editDraft)}
               onClick={onSaveEdit}
-              className="text-xs text-emerald-400 hover:text-emerald-300"
+              className="text-xs text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
             >
               저장
             </button>
@@ -323,9 +348,7 @@ function CommentItem({
         </div>
       ) : (
         <>
-          <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
-            {comment.body}
-          </p>
+          <CommentBody body={comment.body} />
           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-zinc-600">
             <time dateTime={comment.created_at}>
               {new Date(comment.created_at).toLocaleString("ko-KR")}
@@ -361,18 +384,18 @@ function CommentItem({
             <div key={r.id} className="py-1">
               {editingId === r.id ? (
                 <div>
-                  <textarea
+                  <RichBodyEditor
                     value={editDraft}
-                    onChange={(e) => onEditDraftChange(e.target.value)}
-                    rows={2}
-                    className="w-full resize-y rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-500/50"
+                    onChange={onEditDraftChange}
+                    minHeight={80}
+                    onError={onError}
                   />
                   <div className="mt-1.5 flex gap-2">
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || richBodyIsEmpty(editDraft)}
                       onClick={onSaveReplyEdit}
-                      className="text-xs text-emerald-400"
+                      className="text-xs text-emerald-400 disabled:opacity-50"
                     >
                       저장
                     </button>
@@ -387,9 +410,7 @@ function CommentItem({
                 </div>
               ) : (
                 <>
-                  <p className="whitespace-pre-wrap text-sm text-zinc-300">
-                    {r.body}
-                  </p>
+                  <CommentBody body={r.body} />
                   <div className="mt-1 flex flex-wrap gap-3 text-[11px] text-zinc-600">
                     <time>
                       {new Date(r.created_at).toLocaleString("ko-KR")}
@@ -418,18 +439,17 @@ function CommentItem({
 
       {replyTo === comment.id && (
         <div className="mt-3 border-l border-emerald-500/30 pl-3">
-          <textarea
+          <RichBodyEditor
             value={replyDraft}
-            onChange={(e) => onReplyDraftChange(e.target.value)}
-            rows={2}
-            placeholder="답글을 입력하세요…"
-            className="w-full resize-y rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-500/50"
-            autoFocus
+            onChange={onReplyDraftChange}
+            minHeight={80}
+            onError={onError}
+            placeholder="답글… 이미지도 가능"
           />
           <div className="mt-1.5 flex gap-2">
             <button
               type="button"
-              disabled={busy || !replyDraft.trim()}
+              disabled={busy || richBodyIsEmpty(replyDraft)}
               onClick={onSubmitReply}
               className="rounded bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 disabled:opacity-50"
             >

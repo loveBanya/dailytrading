@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdmin } from "@/lib/supabase/client";
+import { richBodyIsEmpty, sanitizeRichHtml } from "@/lib/utils/rich-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -91,7 +92,8 @@ export async function POST(req: NextRequest) {
       parentId?: string | null;
     };
 
-    if (!body.tradeId || !body.body?.trim()) {
+    const clean = sanitizeRichHtml(body.body ?? "");
+    if (!body.tradeId || richBodyIsEmpty(clean)) {
       return NextResponse.json(
         { error: "tradeId, body가 필요합니다" },
         { status: 400 }
@@ -104,7 +106,7 @@ export async function POST(req: NextRequest) {
       .insert({
         trade_id: body.tradeId,
         parent_id: body.parentId ?? null,
-        body: body.body.trim(),
+        body: clean,
       })
       .select()
       .single();
@@ -127,14 +129,15 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json()) as { id?: string; body?: string };
-    if (!body.id || body.body === undefined) {
+    const clean = sanitizeRichHtml(body.body ?? "");
+    if (!body.id || richBodyIsEmpty(clean)) {
       return NextResponse.json({ error: "id, body 필요" }, { status: 400 });
     }
 
     const supabase = createSupabaseAdmin();
     const { data, error } = await supabase
       .from("trade_comments")
-      .update({ body: body.body.trim(), updated_at: new Date().toISOString() })
+      .update({ body: clean, updated_at: new Date().toISOString() })
       .eq("id", body.id)
       .select()
       .single();

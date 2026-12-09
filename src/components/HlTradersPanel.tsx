@@ -620,14 +620,6 @@ export function HlTradersPanel() {
                 : "5분마다 자동 동기화"}
           </span>
         </p>
-        <button
-          type="button"
-          disabled={syncing || traders.length === 0}
-          onClick={() => void handleSync()}
-          className="rounded-md border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-500 hover:text-zinc-100 disabled:opacity-40"
-        >
-          {syncing ? "동기화 중…" : "전체 동기화"}
-        </button>
       </div>
 
       {migrationHint && (

@@ -15,6 +15,7 @@ import {
   type ChecklistState,
   type TradeBias,
 } from "@/lib/checklist";
+import { CLOUD_SYNC_EVENT } from "@/lib/cloud/prefsSync";
 
 interface TradeChecklistProps {
   /** compact: 메인 상단 체크용 / edit: 마인드 탭에서 규칙·템플릿 편집 */
@@ -45,6 +46,15 @@ export function TradeChecklist({
     setState(loadChecklistState());
     setOpen(loadChecklistOpen(defaultOpen));
     setReady(true);
+  }, [defaultOpen]);
+
+  useEffect(() => {
+    const onSync = () => {
+      setState(loadChecklistState());
+      setOpen(loadChecklistOpen(defaultOpen));
+    };
+    window.addEventListener(CLOUD_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(CLOUD_SYNC_EVENT, onSync);
   }, [defaultOpen]);
 
   useEffect(() => {

@@ -15,9 +15,10 @@ export interface TradeChartPayload {
   fetchedAt?: string;
 }
 
-function pickInterval(durationMinutes: number | null | undefined): string {
-  if (durationMinutes == null || durationMinutes <= 0) return "5";
-  if (durationMinutes <= 60) return "1";
+/** 보유 짧으면 1분봉. 복기에서 짧게 본 구간을 잘 보이게 */
+export function pickInterval(durationMinutes: number | null | undefined): string {
+  if (durationMinutes == null || durationMinutes <= 0) return "1";
+  if (durationMinutes <= 90) return "1";
   if (durationMinutes <= 240) return "5";
   if (durationMinutes <= 720) return "15";
   return "60";
@@ -82,7 +83,7 @@ export async function getOrFetchTradeChart(
   const { data: trade, error: tradeErr } = await supabase
     .from("trades")
     .select(
-      "id, symbol, exchange, exit_time, duration_minutes, entry_price, exit_price"
+      "id, symbol, exchange, entry_time, exit_time, duration_minutes, entry_price, exit_price"
     )
     .eq("id", tradeId)
     .single();
@@ -92,8 +93,21 @@ export async function getOrFetchTradeChart(
   }
 
   const exitMs = new Date(trade.exit_time as string).getTime();
+  const entryMs = trade.entry_time
+    ? new Date(trade.entry_time as string).getTime()
+    : NaN;
   const entryPrice = trade.entry_price != null ? Number(trade.entry_price) : null;
   const exitPrice = trade.exit_price != null ? Number(trade.exit_price) : null;
+
+  let holdMin = trade.duration_minutes as number | null;
+  if (
+    (holdMin == null || holdMin <= 0) &&
+    Number.isFinite(entryMs) &&
+    exitMs - entryMs >= 60_000
+  ) {
+    holdMin = Math.round((exitMs - entryMs) / 60_000);
+  }
+  const interval = pickInterval(holdMin);
 
   if (!force) {
     const { data: cached, error: cacheErr } = await supabase
@@ -106,6 +120,7 @@ export async function getOrFetchTradeChart(
       !cacheErr &&
       cached?.candles &&
       Array.isArray(cached.candles) &&
+      String(cached.interval) === interval &&
       isCacheUsable(
         cached.candles as Candle[],
         exitMs,
@@ -125,10 +140,10 @@ export async function getOrFetchTradeChart(
     }
   }
 
-  const lookbackMs = 48 * 60 * 60 * 1000;
+  const lookbackMs =
+    interval === "1" ? 12 * 60 * 60 * 1000 : 48 * 60 * 60 * 1000;
   const start = exitMs - lookbackMs;
   const end = Math.min(Date.now(), exitMs + 3 * 60 * 60 * 1000);
-  const interval = pickInterval(trade.duration_minutes as number | null);
   const exchange = trade.exchange as Exchange;
 
   const { candles, source } = await fetchKlinesWithSource({

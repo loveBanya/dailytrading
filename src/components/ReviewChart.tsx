@@ -12,6 +12,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Candle } from "@/lib/exchanges/klines";
+import { ChartDrawLayer } from "./ChartDrawLayer";
 import { ZoomSafeChartBox } from "./ZoomSafeChartBox";
 
 export const BUY_COLOR = "#f87171";
@@ -58,6 +59,7 @@ export function ReviewChart({
   exitSec,
   side,
   height = 300,
+  drawKey,
 }: {
   candles: Candle[];
   entry: number;
@@ -66,6 +68,8 @@ export function ReviewChart({
   exitSec: number;
   side: "LONG" | "SHORT";
   height?: number;
+  /** 그림 저장 키(매매 id). 없으면 그리기 비활성 */
+  drawKey?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -197,5 +201,10 @@ export function ReviewChart({
     return () => chart.remove();
   }, [candles, entry, exit, entrySec, exitSec, side]);
 
-  return <ZoomSafeChartBox ref={ref} className="w-full" height={height} />;
+  return (
+    <ZoomSafeChartBox className="relative w-full" height={height}>
+      <div ref={ref} className="absolute inset-0" />
+      {drawKey && <ChartDrawLayer storageKey={drawKey} />}
+    </ZoomSafeChartBox>
+  );
 }

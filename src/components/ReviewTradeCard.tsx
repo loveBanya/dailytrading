@@ -358,6 +358,7 @@ export function ReviewTradeCard({
             exitSec={exitSec}
             side={trade.side}
             height={260}
+            drawKey={trade.id}
           />
         )}
         {!loading && !error && candles.length === 0 && (
@@ -433,7 +434,7 @@ export function ReviewTradeCard({
           onClick={() => setMemoOpen((v) => !v)}
           className="ml-auto rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-400 hover:text-zinc-200"
         >
-          메모 {commentCount > 0 ? `(${commentCount})` : ""} {memoOpen ? "▲" : "▼"}
+          코멘트 {commentCount > 0 ? `(${commentCount})` : ""} {memoOpen ? "▲" : "▼"}
         </button>
       </div>
       {memoOpen && (

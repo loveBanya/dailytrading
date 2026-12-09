@@ -49,6 +49,7 @@ import {
   writeHlCache,
 } from "@/lib/hyperliquid/cache";
 import type { HlRecentEntry } from "@/lib/hyperliquid/types";
+import { loadChartDrawMap } from "@/lib/chart-draw";
 import {
   installCloudPrefsHooks,
   pullCloudPrefs,
@@ -251,7 +252,8 @@ export function TradeJournal() {
             ? `클라우드 반영 ${pulled.applied}건`
             : "클라우드 동기화됨"
         );
-        // 로컬에만 있던 설정을 클라우드로 최초 업로드
+        // 예전 chart-draw:* → 블롭 키로 옮긴 뒤 클라우드 업로드
+        loadChartDrawMap();
         void pushCloudPrefs();
       }
 

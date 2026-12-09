@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Trade } from "@/lib/exchanges/types";
 import { dayKeyKst } from "@/lib/stats/compute";
+import { DailyReviewNote } from "./DailyReviewNote";
 import { FAVORITE_TAG, isFavorite, isReviewed, ReviewTradeCard } from "./ReviewTradeCard";
 
 type Mode = "day" | "review" | "favorite";
@@ -294,6 +295,8 @@ export function DailyReviewPanel({
               </div>
             </div>
           )}
+
+          {current && <DailyReviewNote day={current.day} />}
 
           {current?.trades.map(card)}
         </>

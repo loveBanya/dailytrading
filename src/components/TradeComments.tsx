@@ -149,7 +149,7 @@ export function TradeComments({
   }
 
   async function remove(id: string) {
-    if (!confirm("이 댓글을 삭제할까요? (답글도 함께 삭제됩니다)")) return;
+    if (!confirm("이 코멘트를 삭제할까요? (답글도 함께 삭제됩니다)")) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/trades/comments?id=${id}`, {
@@ -170,12 +170,12 @@ export function TradeComments({
     <div className="border-t border-zinc-800 px-5 py-4">
       <div className="mb-3 flex items-center justify-between">
         <h3 className="text-xs font-medium text-zinc-400">
-          댓글 {comments.length > 0 ? `(${comments.length})` : ""}
+          코멘트 {comments.length > 0 ? `(${comments.length})` : ""}
         </h3>
       </div>
 
       {loading && (
-        <p className="mb-3 text-xs text-zinc-500">댓글 불러오는 중…</p>
+        <p className="mb-3 text-xs text-zinc-500">코멘트 불러오는 중…</p>
       )}
       {error && (
         <p className="mb-3 text-xs text-amber-300/80">
@@ -225,7 +225,7 @@ export function TradeComments({
         ))}
 
         {!loading && roots.length === 0 && !error && (
-          <p className="text-xs text-zinc-600">아직 댓글이 없습니다.</p>
+          <p className="text-xs text-zinc-600">아직 코멘트가 없습니다.</p>
         )}
       </div>
 
@@ -234,7 +234,7 @@ export function TradeComments({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           rows={2}
-          placeholder="새 댓글을 입력하세요…"
+          placeholder="새 코멘트를 입력하세요…"
           className="w-full resize-y rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-500/50"
         />
         <div className="mt-2 flex justify-end">
@@ -244,7 +244,7 @@ export function TradeComments({
             onClick={() => void postComment(draft)}
             className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
           >
-            {busy ? "등록 중…" : "댓글 등록"}
+            {busy ? "등록 중…" : "코멘트 등록"}
           </button>
         </div>
       </div>

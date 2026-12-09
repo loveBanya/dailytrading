@@ -3,6 +3,7 @@
 export const CLOUD_PREF_KEYS = [
   "dailytrading.ui.tab.v1",
   "dailytrading.ui.screener.view.v1",
+  "dailytrading.ui.screener.hub.v1",
   "dailytrading.overview.order.v1",
   "dailytrading.goal.challenge.v1",
   "dailytrading.screener.filters.v1",
@@ -14,6 +15,9 @@ export const CLOUD_PREF_KEYS = [
   "dailytrading.calcoins.v1",
   "dailytrading.hl.pins.v1",
   "dailytrading.hl.copy.v1",
+  "dailytrading.quickmemo.v1",
+  "dailytrading.checklist.v1",
+  "dailytrading.chart.draw.v1",
 ] as const;
 
 export type CloudPrefKey = (typeof CLOUD_PREF_KEYS)[number];

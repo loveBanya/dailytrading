@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { CLOUD_SYNC_EVENT } from "@/lib/cloud/prefsSync";
 
 const TEXT_KEY = "dailytrading.quickmemo.v1";
 const OPEN_KEY = "dailytrading.quickmemo.open.v1";
@@ -45,7 +46,7 @@ interface QuickMemoProps {
   defaultOpen?: boolean;
 }
 
-/** 메인 상단 빠른 메모 — 브라우저에 저장 */
+/** 메인 상단 빠른 메모 — 클라우드 동기화 */
 export function QuickMemo({ defaultOpen = false }: QuickMemoProps) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(defaultOpen);
@@ -56,6 +57,15 @@ export function QuickMemo({ defaultOpen = false }: QuickMemoProps) {
     setText(loadText());
     setOpen(loadOpen(defaultOpen));
     setReady(true);
+  }, [defaultOpen]);
+
+  useEffect(() => {
+    const onSync = () => {
+      setText(loadText());
+      setOpen(loadOpen(defaultOpen));
+    };
+    window.addEventListener(CLOUD_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(CLOUD_SYNC_EVENT, onSync);
   }, [defaultOpen]);
 
   useEffect(() => {

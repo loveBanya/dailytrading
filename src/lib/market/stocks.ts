@@ -1,4 +1,17 @@
 import { withCache } from "@/lib/screener/cache";
+import {
+  verdictOf,
+  type MarketOutlook,
+  type OutlookFactor,
+} from "@/lib/market/outlook";
+
+export type {
+  KospiOutlook,
+  MarketOutlook,
+  OutlookFactor,
+  OutlookVerdict,
+} from "@/lib/market/outlook";
+export { verdictOf } from "@/lib/market/outlook";
 
 const YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart";
 
@@ -115,47 +128,41 @@ export async function fetchMarketStocks(): Promise<StockQuote[]> {
   return rows.filter((q): q is StockQuote => q != null);
 }
 
-export interface OutlookFactor {
-  label: string;
-  changePct: number;
-  /** 코스피에 주는 방향. +는 상승 쪽 */
-  push: number;
-  note: string;
-  /** 보여 주기만 하고 점수에는 넣지 않는 줄 */
-  reference?: boolean;
-}
-
-export type OutlookVerdict = "상승 우위" | "약한 상승" | "보합" | "약한 하락" | "하락 우위";
-
-export interface KospiOutlook {
-  score: number;
-  verdict: OutlookVerdict;
-  factors: OutlookFactor[];
-  /** 미국장(EWY) 기준 날짜. 이 밤 뒤에 열리는 코스피 장을 본다 */
-  usDate: string | null;
-  /** 판단 대상 코스피 장이 이미 열렸으면 그 날짜와 등락 */
-  target: { date: string; changePct: number; live: boolean } | null;
-}
-
 function changeOn(bars: DailyBar[], date: string): number | null {
   const i = bars.findIndex((b) => b.date === date);
   if (i <= 0) return null;
   return (bars[i]!.close / bars[i - 1]!.close - 1) * 100;
 }
 
-function verdictOf(score: number): OutlookVerdict {
-  if (score >= 0.8) return "상승 우위";
-  if (score >= 0.25) return "약한 상승";
-  if (score > -0.25) return "보합";
-  if (score > -0.8) return "약한 하락";
-  return "하락 우위";
+function latestBarDate(q: StockQuote | undefined): string | null {
+  return q?.bars[q.bars.length - 1]?.date ?? null;
+}
+
+function dayChange(q: StockQuote | undefined, date: string | null): number | null {
+  if (!q) return null;
+  if (date) return changeOn(q.bars, date) ?? q.changePct;
+  return q.changePct;
+}
+
+function liveTarget(
+  q: StockQuote | undefined,
+  now: number
+): MarketOutlook["target"] {
+  if (!q) return null;
+  return {
+    date: latestBarDate(q) ?? new Date(q.time || now).toLocaleDateString("en-CA", {
+      timeZone: "America/New_York",
+    }),
+    changePct: q.changePct,
+    live: now - q.time < 30 * 60 * 1000,
+  };
 }
 
 /**
  * 밤사이 미국장과 환율로 본 코스피 다음 장 방향 참고값.
  * EWY 등락에는 같은 날 코스피 등락이 이미 들어 있어서 그 몫을 빼고 밤사이 몫만 쓴다.
  */
-export function kospiOutlook(quotes: StockQuote[], now = Date.now()): KospiOutlook {
+export function kospiOutlook(quotes: StockQuote[], now = Date.now()): MarketOutlook {
   const by = new Map(quotes.map((q) => [q.symbol, q]));
   const kospi = by.get("^KS11");
   const ewy = by.get("EWY");
@@ -212,7 +219,7 @@ export function kospiOutlook(quotes: StockQuote[], now = Date.now()): KospiOutlo
 
   const score = factors.reduce((s, f) => s + f.push, 0);
 
-  let target: KospiOutlook["target"] = null;
+  let target: MarketOutlook["target"] = null;
   if (kospi && usDate) {
     const after = kospi.bars.find((b) => b.date > usDate);
     if (after) {
@@ -228,4 +235,127 @@ export function kospiOutlook(quotes: StockQuote[], now = Date.now()): KospiOutlo
   }
 
   return { score, verdict: verdictOf(score), factors, usDate, target };
+}
+
+/** 나스닥·선물·VIX·S&P로 본 미국장 방향 참고값 */
+export function usNasdaqOutlook(
+  quotes: StockQuote[],
+  now = Date.now()
+): MarketOutlook {
+  const by = new Map(quotes.map((q) => [q.symbol, q]));
+  const nasdaq = by.get("^IXIC");
+  const nq = by.get("NQ=F");
+  const usDate =
+    latestBarDate(nasdaq) ?? latestBarDate(by.get("^GSPC")) ?? latestBarDate(nq);
+  const factors: OutlookFactor[] = [];
+
+  const pushPct = (
+    symbol: string,
+    weight: number,
+    label: string,
+    note: string,
+    invert = false
+  ) => {
+    const q = by.get(symbol);
+    if (!q) return;
+    const change = dayChange(q, usDate) ?? q.changePct;
+    const signed = invert ? -change : change;
+    factors.push({
+      label,
+      changePct: change,
+      push: signed * weight,
+      note: invert ? `${note} · 오르면 약세 쪽` : note,
+    });
+  };
+
+  pushPct("^IXIC", 0.35, "나스닥", "미국 기술주 중심");
+  if (nq) {
+    factors.push({
+      label: "나스닥 선물 (지금)",
+      changePct: nq.changePct,
+      push: nq.changePct * 0.35,
+      note: "정규장 밖·장중 선행",
+    });
+  }
+  pushPct("^GSPC", 0.15, "S&P 500", "광의 위험자산");
+  pushPct("^DJI", 0.08, "다우", "대형 경기민감");
+  pushPct("^VIX", 0.2, "VIX 공포지수", "변동성·공포", true);
+  pushPct("SOXX", 0.12, "SOXX 반도체", "나스닥과 같이 움직이는 편");
+
+  const soxl = by.get("SOXL");
+  if (soxl) {
+    const change = dayChange(soxl, usDate) ?? soxl.changePct;
+    factors.push({
+      label: "SOXL 반도체 3배",
+      changePct: change,
+      push: 0,
+      note: "레버리지라 참고만",
+      reference: true,
+    });
+  }
+
+  const score = factors.reduce((s, f) => s + f.push, 0);
+  return {
+    score,
+    verdict: verdictOf(score),
+    factors,
+    usDate,
+    target: liveTarget(nq?.time ? nq : nasdaq, now),
+  };
+}
+
+/** SOXX·레버리지·나스닥으로 본 반도체 방향 참고값 */
+export function semiOutlook(
+  quotes: StockQuote[],
+  now = Date.now()
+): MarketOutlook {
+  const by = new Map(quotes.map((q) => [q.symbol, q]));
+  const soxx = by.get("SOXX");
+  const usDate =
+    latestBarDate(soxx) ?? latestBarDate(by.get("^IXIC")) ?? latestBarDate(by.get("NQ=F"));
+  const factors: OutlookFactor[] = [];
+
+  const add = (
+    symbol: string,
+    weight: number,
+    label: string,
+    note: string,
+    invert = false,
+    reference = false
+  ) => {
+    const q = by.get(symbol);
+    if (!q) return;
+    const change = dayChange(q, usDate) ?? q.changePct;
+    factors.push({
+      label,
+      changePct: change,
+      push: reference ? 0 : (invert ? -change : change) * weight,
+      note: invert ? `${note} · 오르면 반도체 약세` : note,
+      reference: reference || undefined,
+    });
+  };
+
+  add("SOXX", 0.45, "SOXX 반도체", "반도체 현물 ETF 기준");
+  add("SOXL", 0.15, "SOXL 반도체 3배", "단기 모멘텀", false, false);
+  add("SOXS", 0.2, "SOXS 반도체 3배 숏", "숏 레버리지", true, false);
+  add("^IXIC", 0.12, "나스닥", "기술주 분위기");
+  const nq = by.get("NQ=F");
+  if (nq) {
+    factors.push({
+      label: "나스닥 선물 (지금)",
+      changePct: nq.changePct,
+      push: nq.changePct * 0.12,
+      note: "위험자산 선행",
+    });
+  }
+  add("^VIX", 0.1, "VIX", "공포·변동성", true);
+
+  const score = factors.reduce((s, f) => s + f.push, 0);
+  return {
+    score,
+    verdict: verdictOf(score),
+    factors,
+    usDate,
+    target: liveTarget(soxx, now),
+  };
 }

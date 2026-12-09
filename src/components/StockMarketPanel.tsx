@@ -1,17 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import {
-  stockRegion,
-  type KospiOutlook,
-  type StockQuote,
-} from "@/lib/market/stocks";
+import type { MarketOutlook } from "@/lib/market/outlook";
+import { stockRegion, type StockQuote } from "@/lib/market/stocks";
 import type {
   KrStockQuote,
   MarketFlow,
   StockFlow,
 } from "@/lib/market/investor-flows";
 import { InvestorFlowChart } from "./InvestorFlowChart";
+import { MarketOutlookCard } from "./MarketOutlookCard";
 
 interface Flows {
   markets: MarketFlow[];
@@ -59,31 +57,41 @@ function shortDay(date: string): string {
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 }
 
-function targetLabel(outlook: KospiOutlook): string {
-  if (!outlook.target) return "다음 장";
-  return `${shortDay(outlook.target.date)} 장`;
+function QuoteCard({ q }: { q: StockQuote }) {
+  return (
+    <div className="rounded-md border border-zinc-800/80 bg-zinc-950/40 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-1">
+        <span className="truncate text-sm font-medium text-zinc-200">
+          {q.label}
+        </span>
+        <span
+          className={`shrink-0 text-xs tabular-nums ${
+            q.changePct >= 0 ? "text-emerald-400" : "text-rose-400"
+          }`}
+        >
+          {signed(q.changePct)}
+        </span>
+      </div>
+      <p className="mt-1 text-lg font-semibold tabular-nums text-zinc-50">
+        {priceText(q)}
+      </p>
+      <p className="mt-0.5 text-[10px] text-zinc-600">
+        전일 {priceText({ ...q, price: q.prevClose })} · {whenText(q.time)}
+      </p>
+    </div>
+  );
 }
 
-function matchText(outlook: KospiOutlook): string {
-  if (!outlook.target) return "";
-  const said = outlook.score >= 0.25 ? 1 : outlook.score <= -0.25 ? -1 : 0;
-  const was = outlook.target.changePct >= 0.25 ? 1 : outlook.target.changePct <= -0.25 ? -1 : 0;
-  if (outlook.target.live) return "장중";
-  if (said === 0) return "보합 판단";
-  return said === was ? "판단 맞음" : "판단 빗나감";
+function kospiTitle(outlook: MarketOutlook): string {
+  if (!outlook.target) return "코스피 다음 장 방향 (참고)";
+  return `코스피 ${shortDay(outlook.target.date)} 장 방향 (참고)`;
 }
-
-const VERDICT_STYLE: Record<KospiOutlook["verdict"], string> = {
-  "상승 우위": "border-emerald-500/50 bg-emerald-500/10 text-emerald-200",
-  "약한 상승": "border-emerald-500/30 bg-emerald-500/5 text-emerald-200/90",
-  보합: "border-zinc-600 bg-zinc-800/40 text-zinc-200",
-  "약한 하락": "border-rose-500/30 bg-rose-500/5 text-rose-200/90",
-  "하락 우위": "border-rose-500/50 bg-rose-500/10 text-rose-200",
-};
 
 export function StockMarketPanel() {
   const [quotes, setQuotes] = useState<StockQuote[]>([]);
-  const [outlook, setOutlook] = useState<KospiOutlook | null>(null);
+  const [outlook, setOutlook] = useState<MarketOutlook | null>(null);
+  const [usOutlook, setUsOutlook] = useState<MarketOutlook | null>(null);
+  const [semi, setSemi] = useState<MarketOutlook | null>(null);
   const [flows, setFlows] = useState<Flows | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,13 +101,17 @@ export function StockMarketPanel() {
       const res = await fetch("/api/market/stocks");
       const data = (await res.json()) as {
         quotes?: StockQuote[];
-        outlook?: KospiOutlook;
+        outlook?: MarketOutlook;
+        usOutlook?: MarketOutlook;
+        semiOutlook?: MarketOutlook;
         flows?: Flows | null;
         error?: string;
       };
       if (!res.ok || data.error) throw new Error(data.error || "시세를 못 불러왔습니다");
       setQuotes(data.quotes ?? []);
       setOutlook(data.outlook ?? null);
+      setUsOutlook(data.usOutlook ?? null);
+      setSemi(data.semiOutlook ?? null);
       setFlows(data.flows ?? null);
       setError(null);
     } catch (err) {
@@ -123,80 +135,29 @@ export function StockMarketPanel() {
     };
   }, [fetchAll]);
 
+  const usQuotes = quotes.filter((q) => stockRegion(q.symbol) === "us");
+  const krQuotes = quotes.filter((q) => stockRegion(q.symbol) === "kr");
+  const semiQuotes = usQuotes.filter((q) =>
+    ["SOXX", "SOXL", "SOXS"].includes(q.symbol)
+  );
+  const usCoreQuotes = usQuotes.filter(
+    (q) => !["SOXX", "SOXL", "SOXS"].includes(q.symbol)
+  );
+
   return (
     <div className="space-y-4">
       {outlook && (
-        <div className={`rounded-xl border p-4 ${VERDICT_STYLE[outlook.verdict]}`}>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="text-xs text-zinc-400">
-                코스피 {targetLabel(outlook)} 방향 (참고)
-              </p>
-              <p className="mt-1 text-2xl font-semibold">{outlook.verdict}</p>
-              <p className="mt-1 text-xs text-zinc-400">
-                점수 {outlook.score >= 0 ? "+" : ""}
-                {outlook.score.toFixed(2)} · {outlook.usDate ? `${shortDay(outlook.usDate)} 미국장` : "미국장"}
-                과 환율로만 본 경험칙입니다. 뉴스·수급은 빠져 있어서 확률일 뿐입니다.
-              </p>
-            </div>
-            {outlook.target && (
-              <div className="text-right">
-                <p className="text-xs text-zinc-400">
-                  {shortDay(outlook.target.date)} 코스피 {outlook.target.live ? "지금" : "실제"}
-                </p>
-                <p
-                  className={`text-xl font-semibold tabular-nums ${
-                    outlook.target.changePct >= 0 ? "text-emerald-300" : "text-rose-300"
-                  }`}
-                >
-                  {signed(outlook.target.changePct)}
-                </p>
-                <p className="text-[11px] text-zinc-500">
-                  {matchText(outlook)}
-                </p>
-              </div>
-            )}
-          </div>
-          {outlook.target && !outlook.target.live && (
-            <p className="mt-2 text-[11px] text-zinc-500">
-              이 판단은 이미 끝난 장에 대한 것입니다. 다음 장 판단은 오늘 밤 미국장이
-              끝나는 오전 6시 뒤에 새로 나옵니다.
-            </p>
-          )}
-          <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
-            {outlook.factors.map((f) => (
-              <li
-                key={f.label}
-                className="flex items-center justify-between gap-2 rounded-md bg-zinc-950/40 px-2.5 py-1.5 text-xs"
-              >
-                <span className="min-w-0">
-                  <span className="text-zinc-200">{f.label}</span>
-                  <span className="ml-1.5 text-zinc-500">{f.note}</span>
-                </span>
-                <span className="shrink-0 tabular-nums">
-                  <span className={f.changePct >= 0 ? "text-emerald-300" : "text-rose-300"}>
-                    {signed(f.changePct)}
-                  </span>
-                  {f.reference ? (
-                    <span className="ml-2 text-[10px] text-zinc-500">참고</span>
-                  ) : (
-                    <span
-                      className={`ml-2 ${
-                        f.push >= 0.05
-                          ? "text-emerald-400"
-                          : f.push <= -0.05
-                            ? "text-rose-400"
-                            : "text-zinc-500"
-                      }`}
-                    >
-                      {f.push >= 0.05 ? "▲" : f.push <= -0.05 ? "▼" : "·"}
-                    </span>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <MarketOutlookCard
+          title={kospiTitle(outlook)}
+          blurb="미국장·환율로만 본 경험치입니다. 뉴스·수급은 빠져 있어서 확률일 뿐입니다."
+          outlook={outlook}
+          targetName="코스피"
+          footnote={
+            outlook.target && !outlook.target.live
+              ? "이 판단은 이미 끝난 장에 대한 것입니다. 다음 장 판단은 오늘 밤 미국장이 끝나는 오전 6시 뒤에 새로 나옵니다."
+              : undefined
+          }
+        />
       )}
 
       <div className="flex items-center justify-between">
@@ -214,48 +175,54 @@ export function StockMarketPanel() {
       </div>
       {error && <p className="text-sm text-amber-300/80">{error}</p>}
 
-      {(
-        [
-          ["us", "미국 시장"],
-          ["kr", "한국 시장"],
-        ] as const
-      ).map(([region, title]) => {
-        const rows = quotes.filter((q) => stockRegion(q.symbol) === region);
-        if (rows.length === 0) return null;
-        return (
-          <div key={region} className="space-y-2">
-            <p className="text-sm font-medium text-zinc-200">{title}</p>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-              {rows.map((q) => (
-                <div
-                  key={q.symbol}
-                  className="rounded-md border border-zinc-800/80 bg-zinc-950/40 px-3 py-2.5"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="truncate text-sm font-medium text-zinc-200">
-                      {q.label}
-                    </span>
-                    <span
-                      className={`shrink-0 text-xs tabular-nums ${
-                        q.changePct >= 0 ? "text-emerald-400" : "text-rose-400"
-                      }`}
-                    >
-                      {signed(q.changePct)}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-lg font-semibold tabular-nums text-zinc-50">
-                    {priceText(q)}
-                  </p>
-                  <p className="mt-0.5 text-[10px] text-zinc-600">
-                    전일 {priceText({ ...q, price: q.prevClose })} ·{" "}
-                    {whenText(q.time)}
-                  </p>
-                </div>
-              ))}
-            </div>
+      {usCoreQuotes.length > 0 && (
+        <div className="space-y-3">
+          {usOutlook && (
+            <MarketOutlookCard
+              title="나스닥 · 미국장 방향 (참고)"
+              blurb="나스닥·선물·VIX·S&P로 본 위험선호입니다. 확률일 뿐입니다."
+              outlook={usOutlook}
+              targetName="나스닥/선물"
+            />
+          )}
+          <p className="text-sm font-medium text-zinc-200">미국 시장</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {usCoreQuotes.map((q) => (
+              <QuoteCard key={q.symbol} q={q} />
+            ))}
           </div>
-        );
-      })}
+        </div>
+      )}
+
+      {semiQuotes.length > 0 && (
+        <div className="space-y-3">
+          {semi && (
+            <MarketOutlookCard
+              title="반도체 방향 (참고)"
+              blurb="SOXX·레버리지·나스닥으로 본 반도체 분위기입니다. 확률일 뿐입니다."
+              outlook={semi}
+              targetName="SOXX"
+            />
+          )}
+          <p className="text-sm font-medium text-zinc-200">반도체</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {semiQuotes.map((q) => (
+              <QuoteCard key={q.symbol} q={q} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {krQuotes.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-zinc-200">한국 시장</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {krQuotes.map((q) => (
+              <QuoteCard key={q.symbol} q={q} />
+            ))}
+          </div>
+        </div>
+      )}
 
       {flows?.quotes && flows.quotes.length > 0 && (
         <div className="space-y-2">

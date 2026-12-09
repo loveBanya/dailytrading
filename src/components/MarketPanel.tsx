@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FearGreed, MarketTicker } from "@/lib/exchanges/market";
 import type { Candle } from "@/lib/exchanges/klines";
+import { cryptoOutlook } from "@/lib/market/crypto-outlook";
 import { formatPrice } from "@/lib/utils/format";
 import { fearGreedKo } from "@/lib/utils/labels";
 import { AltHeatPanel } from "./AltHeatPanel";
 import { AltSeasonPanel } from "./AltSeasonPanel";
 import { BinanceKindBadge } from "./BinanceKindBadge";
 import { CoinGlassBoard } from "./CoinGlassBoard";
+import { MarketOutlookCard } from "./MarketOutlookCard";
 import { TradeChart } from "./TradeChart";
 import { kindOf, useBinanceKinds } from "@/hooks/useBinanceKinds";
 
@@ -47,6 +49,10 @@ export function MarketPanel({
   const [slot, setSlot] = useState<ChartSlot | null>(null);
   const chartAnchorRef = useRef<HTMLDivElement | null>(null);
   const kindMap = useBinanceKinds(tickers.map((t) => t.symbol));
+  const coinOutlook = useMemo(
+    () => cryptoOutlook(tickers, fearGreed),
+    [tickers, fearGreed]
+  );
 
   function pick(next: MarketTicker, nextSlot: ChartSlot) {
     if (selected?.symbol === next.symbol && slot === nextSlot) {
@@ -90,6 +96,15 @@ export function MarketPanel({
 
   return (
     <div className="space-y-5">
+      {coinOutlook && (
+        <MarketOutlookCard
+          title="코인 시장 방향 (참고)"
+          blurb="BTC·알트 24h와 공포·탐욕으로 본 위험선호입니다. 확률일 뿐입니다."
+          outlook={coinOutlook}
+          targetName="BTC"
+        />
+      )}
+
       {fearGreed && (
         <div className="flex flex-wrap items-end gap-4 rounded-md border border-zinc-800/80 bg-zinc-950/40 px-4 py-3">
           <div>

@@ -166,6 +166,9 @@ export function GoalsPanel({
     .filter((d) => d.date.startsWith(monthKey))
     .reduce((s, d) => s + d.pnl, 0);
   const todayPnl = daily.find((d) => d.date === today)?.pnl ?? 0;
+  // 목표·필요액 산출용: 금일 실현손익은 시드에 넣지 않는다 (수익 나면 목표$가 커지는 것 방지)
+  const liveExToday =
+    liveUsdt > 0 ? Math.max(0, liveUsdt - todayPnl) : 0;
   const dim = daysInMonth(monthKey);
   const dayNum = Number(today.slice(8, 10));
   const monthDaysLeft = Math.max(1, dim - dayNum + 1);
@@ -176,7 +179,9 @@ export function GoalsPanel({
   const monthStart =
     prefs.monthKey === monthKey && prefs.monthStartEquity != null
       ? prefs.monthStartEquity
-      : liveUsdt;
+      : liveExToday > 0
+        ? liveExToday
+        : liveUsdt;
   // 일·월 계획의 기준 시드: 초기 시드 우선, 없으면 월초 스냅
   const planSeed = goalSeed ?? monthStart;
   const equityNow = liveUsdt > 0 ? liveUsdt : planSeed + monthPnl;
@@ -185,7 +190,9 @@ export function GoalsPanel({
   const targetEarly = Math.max(0, prefs.horizonTargetUsdt);
   const usingWalletEarly = prefs.horizonCurrentUsdt == null;
   const currentEarly = usingWalletEarly
-    ? liveUsdt
+    ? liveExToday > 0
+      ? liveExToday
+      : liveUsdt
     : Number(prefs.horizonCurrentUsdt) || 0;
   const monthCutEarly =
     cmpDate(monthEnd(today), deadlineEarly) <= 0
@@ -197,19 +204,21 @@ export function GoalsPanel({
       ? daysLeftInclusive(today, monthCutEarly)
       : 0;
   const gapEarly = Math.max(0, targetEarly - currentEarly);
-  // 기한 경로로 산출한 ‘이번 달 전체’ 몫 (이미 실현분 + 남은 일 필요분)
+  // 금일 분 제외한 월 실현 — 오늘 벌었다고 월 목표$가 같이 커지지 않게
+  const monthPnlExToday = monthPnl - todayPnl;
+  // 기한 경로로 산출한 ‘이번 달 전체’ 몫 (금일 제외 실현분 + 남은 일 필요분)
   const horizonMonthShare = (() => {
-    if (daysToCutEarly <= 0) return Math.max(0, monthPnl);
+    if (daysToCutEarly <= 0) return Math.max(0, monthPnlExToday);
     if (paceMode === "rate") {
       if (!(currentEarly > 0) || !(targetEarly > currentEarly) || daysLeftEarly <= 0) {
         return Math.max(0, prefs.monthlyTargetUsdt);
       }
       const r = compoundDailyRate(currentEarly, targetEarly, daysLeftEarly);
       const needRest = currentEarly * (Math.pow(1 + r, daysToCutEarly) - 1);
-      return Math.max(0, monthPnl + needRest);
+      return Math.max(0, monthPnlExToday + needRest);
     }
-    if (daysLeftEarly <= 0) return Math.max(0, monthPnl);
-    return Math.max(0, monthPnl + (gapEarly / daysLeftEarly) * daysToCutEarly);
+    if (daysLeftEarly <= 0) return Math.max(0, monthPnlExToday);
+    return Math.max(0, monthPnlExToday + (gapEarly / daysLeftEarly) * daysToCutEarly);
   })();
 
   const monthlyMode =
@@ -332,22 +341,30 @@ export function GoalsPanel({
         : "";
   const start = startSaved || today;
   const usingWallet = prefs.horizonCurrentUsdt == null;
-  const current = usingWallet
+  /** 화면용 현재 자산(금일 포함) */
+  const currentLive = usingWallet
     ? liveUsdt
+    : Number(prefs.horizonCurrentUsdt) || 0;
+  /** 목표·일필요액 산출용(금일 실현 제외) */
+  const current = usingWallet
+    ? liveExToday > 0
+      ? liveExToday
+      : liveUsdt
     : Number(prefs.horizonCurrentUsdt) || 0;
   const target = Math.max(0, prefs.horizonTargetUsdt);
   const deadline = prefs.horizonDeadline || "2026-12-31";
   const spanOk = cmpDate(start, deadline) <= 0;
   const spanDays = spanOk ? daysLeftInclusive(start, deadline) : 0;
   const daysLeft = daysLeftInclusive(today, deadline);
-  const gap = Math.max(0, target - current);
+  const gap = Math.max(0, target - currentLive);
   const done = target > 0 && gap <= 0;
   const canRate = current > 0 && target > current && spanDays > 0;
-  const flatDaily = spanDays > 0 ? gap / spanDays : gap;
+  const gapForPlan = Math.max(0, target - current);
+  const flatDaily = spanDays > 0 ? gapForPlan / spanDays : gapForPlan;
   const pathRate = canRate ? compoundDailyRate(current, target, spanDays) : 0;
   const horizonDailyNeed = paceMode === "rate" ? current * pathRate : flatDaily;
   const horizonProgress =
-    target > 0 ? (current / target) * 100 : current > 0 ? 100 : 0;
+    target > 0 ? (currentLive / target) * 100 : currentLive > 0 ? 100 : 0;
 
   const monthCut = monthCutEarly;
   const stretchMonthShare = horizonMonthShare;
@@ -365,7 +382,8 @@ export function GoalsPanel({
 
   const measuredFrom =
     cmpDate(start, today) < 0 ? start : addDaysKst(today, -13);
-  const measured = measurePace(daily, measuredFrom, today, current);
+  // 페이스 실측은 실제 잔고(금일 포함) 기준
+  const measured = measurePace(daily, measuredFrom, today, currentLive);
   const typedPace = paceInput.trim() === "" ? null : Number(paceInput);
   const typedOk = typedPace != null && Number.isFinite(typedPace);
   const paceRate = typedOk ? typedPace / 100 : (measured?.rate ?? null);
@@ -374,8 +392,8 @@ export function GoalsPanel({
       ? 0
       : daysLeftInclusive(addDaysKst(today, 1), deadline);
   const projected =
-    paceRate != null && current > 0
-      ? current * Math.pow(1 + paceRate, ahead)
+    paceRate != null && currentLive > 0
+      ? currentLive * Math.pow(1 + paceRate, ahead)
       : null;
 
   const inputCls =
@@ -491,7 +509,7 @@ export function GoalsPanel({
           title={`기한 ${shortDate(deadline)}`}
           tone={done ? "good" : "neutral"}
           badge={spanOk ? `남은 ${daysLeft}일` : "날짜 확인"}
-          headline={money(current)}
+          headline={money(currentLive)}
           headlineTone="flat"
           line={`목표 ${money(target)} · 남은 ${money(gap)}`}
           sub={
@@ -499,9 +517,13 @@ export function GoalsPanel({
               ? "목표 달성"
               : paceMode === "rate"
                 ? canRate
-                  ? `하루 ${pct(pathRate)} · 오늘 ≈ ${money(horizonDailyNeed)}`
+                  ? `하루 ${pct(pathRate)} · 오늘 ≈ ${money(horizonDailyNeed)}${
+                      Math.abs(todayPnl) > 0.0001 ? " · 금일 제외" : ""
+                    }`
                   : "지금 금액이 있어야 수익률을 계산합니다"
-                : `하루 ${money(horizonDailyNeed)}`
+                : `하루 ${money(horizonDailyNeed)}${
+                    Math.abs(todayPnl) > 0.0001 ? " · 금일 제외" : ""
+                  }`
           }
           progress={horizonProgress}
         />

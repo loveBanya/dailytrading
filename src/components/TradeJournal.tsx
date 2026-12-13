@@ -1,12 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Trade } from "@/lib/exchanges/types";
-import type {
-  DailyPnl,
-  HourStat,
-  MonthlyStat,
-  OverallStats,
+import {
+  computeDailyPnl,
+  computeHourlyStats,
+  computeMonthlyStats,
+  computeOverallStats,
+  type DailyPnl,
+  type HourStat,
+  type MonthlyStat,
+  type OverallStats,
 } from "@/lib/stats/compute";
 import type { WalletOverview } from "@/lib/exchanges/wallet";
 import type { FearGreed, MarketTicker } from "@/lib/exchanges/market";
@@ -386,13 +390,28 @@ export function TradeJournal() {
     return () => window.removeEventListener(ALARM_HISTORY_EVENT, sync);
   }, []);
 
-  const [overall, setOverall] = useState<OverallStats | null>(null);
-  const [monthly, setMonthly] = useState<MonthlyStat[]>([]);
-  const [daily, setDaily] = useState<DailyPnl[]>([]);
-  const [hourly, setHourly] = useState<HourStat[]>([]);
+  const [overallApi, setOverallApi] = useState<OverallStats | null>(null);
+  const [monthlyApi, setMonthlyApi] = useState<MonthlyStat[]>([]);
+  const [dailyApi, setDailyApi] = useState<DailyPnl[]>([]);
+  const [hourlyApi, setHourlyApi] = useState<HourStat[]>([]);
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [statsRevision, setStatsRevision] = useState(0);
+
+  // 목표·일별손익은 같은 매매 목록(청산일 KST)으로 계산 — /api/stats 1000건 한도와 어긋나지 않게
+  const fromTrades = useMemo(() => {
+    if (trades.length === 0) return null;
+    return {
+      overall: computeOverallStats(trades),
+      monthly: computeMonthlyStats(trades),
+      daily: computeDailyPnl(trades),
+      hourly: computeHourlyStats(trades),
+    };
+  }, [trades]);
+  const overall = fromTrades?.overall ?? overallApi;
+  const monthly = fromTrades?.monthly ?? monthlyApi;
+  const daily = fromTrades?.daily ?? dailyApi;
+  const hourly = fromTrades?.hourly ?? hourlyApi;
 
   const [walletOverview, setWalletOverview] = useState<WalletOverview | null>(
     null
@@ -482,10 +501,10 @@ export function TradeJournal() {
         error?: string;
       };
       if (data.error) throw new Error(data.error);
-      setOverall(data.overall ?? null);
-      setMonthly(data.monthly ?? []);
-      setDaily(data.daily ?? []);
-      setHourly(data.hourly ?? []);
+      setOverallApi(data.overall ?? null);
+      setMonthlyApi(data.monthly ?? []);
+      setDailyApi(data.daily ?? []);
+      setHourlyApi(data.hourly ?? []);
     } catch (err) {
       setStatsError(err instanceof Error ? err.message : "통계 불러오기 실패");
     } finally {

@@ -50,3 +50,18 @@ export function filterByEntryDay(
     return true;
   });
 }
+
+/** 청산일(KST)이 from~to(포함)인 거래만. 일별·목표 손익과 같은 기준. */
+export function filterByExitDay(
+  trades: Trade[],
+  from?: string | null,
+  to?: string | null
+): Trade[] {
+  if (!from && !to) return trades;
+  return trades.filter((trade) => {
+    const day = dayKeyKst(trade.exit_time);
+    if (from && day < from) return false;
+    if (to && day > to) return false;
+    return true;
+  });
+}

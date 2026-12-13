@@ -552,6 +552,8 @@ export function GoalsPanel({
           today={today}
           daily={daily}
           dailyQuota={dailyQuota}
+          currency={currency}
+          fxRate={fx}
         />
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-4">
           <div className="flex flex-wrap items-end justify-between gap-3">

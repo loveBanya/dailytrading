@@ -14,7 +14,7 @@ import type {
 } from "@/lib/stats/compute";
 import { dayKeyKst } from "@/lib/stats/compute";
 import {
-  filterByEntryDay,
+  filterByExitDay,
   SCENARIO_ENTRY_FROM,
   seoulToday,
   shiftIsoDate,
@@ -44,9 +44,12 @@ function pfText(v: number | null | undefined): string {
   return v.toFixed(2);
 }
 
-function formatDayPnl(n: number): string {
-  const sign = n > 0 ? "+" : "";
-  return `${sign}${n.toFixed(2)}`;
+function formatDayPnl(
+  n: number,
+  currency: DisplayCurrency = "usdt",
+  fxRate = 1350
+): string {
+  return formatDisplayMoney(n, currency, fxRate, true);
 }
 
 interface StatsPanelsProps {
@@ -279,7 +282,7 @@ export function StatsPanels({
   }, [statsRevision]);
 
   const calendarTrades = useMemo(
-    () => filterByEntryDay(trades, range.from, range.to),
+    () => filterByExitDay(trades, range.from, range.to),
     [trades, range.from, range.to]
   );
 
@@ -361,8 +364,8 @@ export function StatsPanels({
         )}
         <p className="mt-2 text-[11px] text-zinc-600">
           {ranged && range.ready ? `${range.label} · ` : ""}
-          기간은 포지션을 연 날(한국시간)입니다. 월별을 고르거나 10/1 이후
-          시나리오 구간을 볼 수 있습니다.
+          기간은 포지션을 청산한 날(한국시간)입니다. 위 목표·일별 손익과 같은
+          기준입니다.
         </p>
       </div>
       {(period === "custom" || period === "month") && !range.ready ? (
@@ -379,7 +382,7 @@ export function StatsPanels({
           loading={view.loading}
           error={view.error}
           emptyHint={
-            ranged ? "이 기간에 연 포지션이 없습니다." : undefined
+            ranged ? "이 기간에 청산한 포지션이 없습니다." : undefined
           }
           onSelectMonth={selectMonth}
           selectedMonth={period === "month" ? monthKey : null}
@@ -583,6 +586,8 @@ function StatsBody({
         equityTotalPnl={equityTotalPnl}
         wallet={wallet}
         walletFollow={walletFollow}
+        fxRate={fxRate}
+        currency={currency}
       />
 
       <div>
@@ -846,6 +851,8 @@ function DailyPnlCalendar({
   equityTotalPnl = 0,
   wallet,
   walletFollow,
+  fxRate = 1350,
+  currency = "krw",
 }: {
   daily: DailyPnl[];
   trades: Trade[];
@@ -853,7 +860,10 @@ function DailyPnlCalendar({
   equityTotalPnl?: number;
   wallet?: WalletOverview | null;
   walletFollow?: string;
+  fxRate?: number;
+  currency?: DisplayCurrency;
 }) {
+  const dayMoney = (n: number) => formatDayPnl(n, currency, fxRate);
   const months = useMemo(() => {
     const set = new Set(daily.map((d) => d.date.slice(0, 7)));
     const list = [...set].sort((a, b) => b.localeCompare(a));
@@ -983,7 +993,7 @@ function DailyPnlCalendar({
       <div className="mb-3 grid grid-cols-3 gap-2 sm:max-w-md">
         <SummaryChip
           label="총합"
-          value={formatDayPnl(monthSummary.total)}
+          value={dayMoney(monthSummary.total)}
           tone={
             monthSummary.total > 0
               ? "pos"
@@ -994,12 +1004,12 @@ function DailyPnlCalendar({
         />
         <SummaryChip
           label="수익"
-          value={`+${monthSummary.profit.toFixed(2)}`}
+          value={dayMoney(monthSummary.profit)}
           tone="pos"
         />
         <SummaryChip
           label="손실"
-          value={monthSummary.loss.toFixed(2)}
+          value={dayMoney(monthSummary.loss)}
           tone="neg"
         />
       </div>
@@ -1083,7 +1093,7 @@ function DailyPnlCalendar({
                       win ? "text-emerald-400" : "text-rose-400"
                     }`}
                   >
-                    {formatDayPnl(row.pnl)}
+                    {dayMoney(row.pnl)}
                   </span>
                   {pct != null && (
                     <span
@@ -1111,7 +1121,7 @@ function DailyPnlCalendar({
                   selectedRow.pnl >= 0 ? "text-emerald-400" : "text-rose-400"
                 }
               >
-                {formatDayPnl(selectedRow.pnl)}
+                {dayMoney(selectedRow.pnl)}
               </span>{" "}
               · {selectedRow.trades}회
             </p>

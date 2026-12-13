@@ -7,7 +7,7 @@ import {
   computeOverallStats,
 } from "@/lib/stats/compute";
 import {
-  filterByEntryDay,
+  filterByExitDay,
   kstDayStartIso,
   shiftIsoDate,
 } from "@/lib/stats/range";
@@ -24,32 +24,43 @@ function readDay(value: string | null): string | null {
   return value;
 }
 
-/** GET /api/stats?from=YYYY-MM-DD&to=YYYY-MM-DD — 진입일(KST) 구간 */
+async function fetchAllTrades(
+  from: string | null,
+  to: string | null
+): Promise<Trade[]> {
+  const supabase = createSupabaseAdmin();
+  const pageSize = 1000;
+  const all: Trade[] = [];
+
+  for (let fromIdx = 0; ; fromIdx += pageSize) {
+    let query = supabase
+      .from("trades")
+      .select("*")
+      .order("exit_time", { ascending: false })
+      .range(fromIdx, fromIdx + pageSize - 1);
+
+    // DB에서 대략 자르고, 최종은 청산일(KST)로 한 번 더 필터
+    if (from) query = query.gte("exit_time", kstDayStartIso(from));
+    if (to) query = query.lt("exit_time", kstDayStartIso(shiftIsoDate(to, 1)));
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    const chunk = (data ?? []) as Trade[];
+    all.push(...chunk);
+    if (chunk.length < pageSize) break;
+  }
+
+  return filterByExitDay(all, from, to);
+}
+
+/** GET /api/stats?from=YYYY-MM-DD&to=YYYY-MM-DD — 청산일(KST) 구간 */
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = req.nextUrl;
     const from = readDay(searchParams.get("from"));
     const to = readDay(searchParams.get("to"));
 
-    const supabase = createSupabaseAdmin();
-    let query = supabase
-      .from("trades")
-      .select("*")
-      .order("exit_time", { ascending: false });
-
-    if (from) query = query.gte("entry_time", kstDayStartIso(from));
-    if (to) query = query.lt("entry_time", kstDayStartIso(shiftIsoDate(to, 1)));
-
-    const { data, error } = await query.limit(1000);
-
-    if (error) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: 500 }
-      );
-    }
-
-    const trades = filterByEntryDay((data ?? []) as Trade[], from, to);
+    const trades = await fetchAllTrades(from, to);
     return NextResponse.json({
       overall: computeOverallStats(trades),
       monthly: computeMonthlyStats(trades),

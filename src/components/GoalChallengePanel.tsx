@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DailyPnl } from "@/lib/stats/compute";
 import type { WalletOverview } from "@/lib/exchanges/wallet";
 import type { GoalChallengePrefs } from "@/lib/prefs";
+import { formatDisplayMoney, type DisplayCurrency } from "@/lib/display-money";
 import { fetchFxRate } from "@/lib/fx/client";
 import {
   followedEquity,
@@ -567,12 +568,16 @@ export function MonthHitCalendar({
   today,
   daily,
   dailyQuota,
+  currency = "krw",
+  fxRate = 1350,
 }: {
   monthKey: string;
   hits: Record<string, boolean>;
   today: string;
   daily: DailyPnl[];
   dailyQuota: number;
+  currency?: DisplayCurrency;
+  fxRate?: number;
 }) {
   const dim = daysInMonth(monthKey);
   const pnlByDate = useMemo(() => {
@@ -616,7 +621,7 @@ export function MonthHitCalendar({
         }`}
         title={
           pnl != null
-            ? `${date}: ${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)} USDT`
+            ? `${date}: ${formatDisplayMoney(pnl, currency, fxRate, true)}`
             : date
         }
       >

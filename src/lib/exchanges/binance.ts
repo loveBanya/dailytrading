@@ -217,6 +217,8 @@ const INCOME_PAGE = 1000;
 const TRADE_PAGE = 1000;
 /** userTrades 한 번에 조회할 수 있는 최대 구간 */
 const TRADE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000 - 60_000;
+/** 청산 income 시각 기준으로 진입 체결을 찾기 위해 앞으로 더 가져오는 구간 */
+const ENTRY_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function fetchFromIncomeAndTrades(options?: {
   startTime?: number;
@@ -236,7 +238,9 @@ async function fetchFromIncomeAndTrades(options?: {
   const results: ClosedPosition[] = [];
 
   for (const [symbol, times] of bySymbol) {
-    const start = Math.min(...times) - 60_000;
+    // 청산 income 전후로만 받으면 진입 체결이 빠져 entry_time=exit_time 이 된다.
+    // 포지션 오픈 체결까지 포함하도록 앞쪽 룩백을 넉넉히 잡는다.
+    const start = Math.min(...times) - ENTRY_LOOKBACK_MS;
     const end = Math.max(...times) + 60_000;
     const trades = await fetchSymbolTrades(symbol, start, end);
     results.push(...groupClosingOrders(trades));
@@ -251,16 +255,34 @@ async function fetchFromIncomeAndTrades(options?: {
   });
 }
 
-function groupClosingOrders(trades: BinanceUserTrade[]): ClosedPosition[] {
-  const groups = new Map<string, BinanceUserTrade[]>();
-  for (const trade of trades) {
-    if (Number(trade.realizedPnl) === 0) continue;
-    const key = binanceOrderExternalId(trade.symbol, trade.orderId);
-    const list = groups.get(key) ?? [];
-    list.push(trade);
-    groups.set(key, list);
+type OpenLot = {
+  time: number;
+  qty: number;
+  price: number;
+  fee: number;
+  tradeId: number;
+};
+
+function lotKey(symbol: string, side: "LONG" | "SHORT"): string {
+  return `${symbol}|${side}`;
+}
+
+/** 이 체결이 해당 사이드 포지션을 여는 체결인지 */
+function isOpeningFill(
+  trade: BinanceUserTrade,
+  side: "LONG" | "SHORT"
+): boolean {
+  if (Math.abs(Number(trade.realizedPnl)) > 1e-12) return false;
+  if (trade.positionSide === "LONG" || trade.positionSide === "SHORT") {
+    if (trade.positionSide !== side) return false;
+    return side === "LONG" ? trade.side === "BUY" : trade.side === "SELL";
   }
-  return [...groups.values()].map(mapOrder);
+  // one-way: 롱 오픈=BUY, 숏 오픈=SELL
+  return side === "LONG" ? trade.side === "BUY" : trade.side === "SELL";
+}
+
+function isClosingFill(trade: BinanceUserTrade): boolean {
+  return Math.abs(Number(trade.realizedPnl)) > 1e-12;
 }
 
 function closingSide(trade: BinanceUserTrade): "LONG" | "SHORT" {
@@ -272,48 +294,141 @@ function closingSide(trade: BinanceUserTrade): "LONG" | "SHORT" {
   return trade.side === "SELL" ? "LONG" : "SHORT";
 }
 
-function mapOrder(fills: BinanceUserTrade[]): ClosedPosition {
-  const first = fills[0]!;
-  const side = closingSide(first);
-  const qty = fills.reduce((sum, fill) => sum + Number(fill.qty), 0);
-  const pnl = fills.reduce((sum, fill) => sum + Number(fill.realizedPnl), 0);
-  const fee = fills.reduce((sum, fill) => sum + Number(fill.commission), 0);
-  const exitNotional = fills.reduce(
-    (sum, fill) => sum + Number(fill.price) * Number(fill.qty),
-    0
-  );
-  const exitPrice = qty > 0 ? exitNotional / qty : Number(first.price);
-  // 진입가는 체결가에 없음. 합산 손익으로 평균 진입을 되돌린다.
-  // LONG: pnl = (exit - entry) * qty
-  const entryPrice =
-    qty > 0
-      ? side === "LONG"
-        ? exitPrice - pnl / qty
-        : exitPrice + pnl / qty
-      : exitPrice;
-  const exitTime = new Date(Math.max(...fills.map((fill) => fill.time)));
-  const notional = Math.abs(entryPrice * qty);
-  const pnlPercent = notional > 0 ? (pnl / notional) * 100 : undefined;
+/** FIFO로 진입 로트 소비 → 진입시각·평균가·진입수수료 */
+function takeEntryLots(
+  lots: OpenLot[],
+  qtyNeeded: number
+): { entryTime: number | null; entryPrice: number | null; entryFee: number; usedIds: number[] } {
+  let left = qtyNeeded;
+  let notional = 0;
+  let takenQty = 0;
+  let entryFee = 0;
+  let entryTime: number | null = null;
+  const usedIds: number[] = [];
+
+  while (left > 1e-12 && lots.length > 0) {
+    const lot = lots[0]!;
+    const take = Math.min(lot.qty, left);
+    if (entryTime == null || lot.time < entryTime) entryTime = lot.time;
+    notional += lot.price * take;
+    takenQty += take;
+    entryFee += lot.qty > 0 ? (lot.fee * take) / lot.qty : 0;
+    usedIds.push(lot.tradeId);
+    lot.qty -= take;
+    left -= take;
+    if (lot.qty <= 1e-12) lots.shift();
+  }
 
   return {
-    externalId: binanceOrderExternalId(first.symbol, first.orderId),
-    exchange: "binance",
-    symbol: first.symbol,
-    baseAsset: baseAssetFromSymbol(first.symbol),
-    side,
-    qty,
-    entryPrice,
-    exitPrice,
-    pnl,
-    pnlPercent,
-    fee,
-    status: inferStatus(side, entryPrice, exitPrice, pnl),
-    entryTime: exitTime,
-    exitTime,
-    raw: {
-      orderId: first.orderId,
-      fillCount: fills.length,
-      tradeIds: fills.map((fill) => fill.id),
-    },
+    entryTime,
+    entryPrice: takenQty > 0 ? notional / takenQty : null,
+    entryFee,
+    usedIds,
   };
+}
+
+/**
+ * 시간순으로 오픈 로트를 쌓고, 청산 주문별로 FIFO 매칭해 실제 진입 시각을 채운다.
+ */
+function groupClosingOrders(trades: BinanceUserTrade[]): ClosedPosition[] {
+  const sorted = [...trades].sort(
+    (a, b) => a.time - b.time || a.id - b.id
+  );
+  const lots = new Map<string, OpenLot[]>();
+  const closeFills = new Map<string, BinanceUserTrade[]>();
+  const closeOrder = new Map<string, number>(); // first fill time for sort
+
+  for (const trade of sorted) {
+    if (!isClosingFill(trade)) {
+      // 오픈 로트 적재 (양 사이드 후보 — hedge면 positionSide로, one-way면 BUY/SELL로)
+      for (const side of ["LONG", "SHORT"] as const) {
+        if (!isOpeningFill(trade, side)) continue;
+        const key = lotKey(trade.symbol, side);
+        const list = lots.get(key) ?? [];
+        list.push({
+          time: trade.time,
+          qty: Number(trade.qty),
+          price: Number(trade.price),
+          fee: Number(trade.commission) || 0,
+          tradeId: trade.id,
+        });
+        lots.set(key, list);
+      }
+      continue;
+    }
+
+    const key = binanceOrderExternalId(trade.symbol, trade.orderId);
+    const list = closeFills.get(key) ?? [];
+    list.push(trade);
+    closeFills.set(key, list);
+    if (!closeOrder.has(key)) closeOrder.set(key, trade.time);
+  }
+
+  // 청산 주문을 시간순으로 처리해야 FIFO가 맞다
+  const keys = [...closeFills.keys()].sort(
+    (a, b) => (closeOrder.get(a) ?? 0) - (closeOrder.get(b) ?? 0)
+  );
+
+  const out: ClosedPosition[] = [];
+  for (const key of keys) {
+    const fills = closeFills.get(key)!;
+    const first = fills[0]!;
+    const side = closingSide(first);
+    const qty = fills.reduce((sum, fill) => sum + Number(fill.qty), 0);
+    const pnl = fills.reduce((sum, fill) => sum + Number(fill.realizedPnl), 0);
+    const exitFee = fills.reduce(
+      (sum, fill) => sum + (Number(fill.commission) || 0),
+      0
+    );
+    const exitNotional = fills.reduce(
+      (sum, fill) => sum + Number(fill.price) * Number(fill.qty),
+      0
+    );
+    const exitPrice = qty > 0 ? exitNotional / qty : Number(first.price);
+    const exitTimeMs = Math.max(...fills.map((fill) => fill.time));
+
+    const pool = lots.get(lotKey(first.symbol, side)) ?? [];
+    const matched = takeEntryLots(pool, qty);
+    lots.set(lotKey(first.symbol, side), pool);
+
+    // 매칭 실패 시 예전처럼 손익으로 진입가 역산, 시각은 청산과 동일(폴백)
+    const entryPrice =
+      matched.entryPrice != null && matched.entryPrice > 0
+        ? matched.entryPrice
+        : qty > 0
+          ? side === "LONG"
+            ? exitPrice - pnl / qty
+            : exitPrice + pnl / qty
+          : exitPrice;
+    const entryTimeMs = matched.entryTime ?? exitTimeMs;
+    const fee = exitFee + matched.entryFee;
+    const notional = Math.abs(entryPrice * qty);
+    const pnlPercent = notional > 0 ? (pnl / notional) * 100 : undefined;
+
+    out.push({
+      externalId: key,
+      exchange: "binance",
+      symbol: first.symbol,
+      baseAsset: baseAssetFromSymbol(first.symbol),
+      side,
+      qty,
+      entryPrice,
+      exitPrice,
+      pnl,
+      pnlPercent,
+      fee,
+      status: inferStatus(side, entryPrice, exitPrice, pnl),
+      entryTime: new Date(entryTimeMs),
+      exitTime: new Date(exitTimeMs),
+      raw: {
+        orderId: first.orderId,
+        fillCount: fills.length,
+        tradeIds: fills.map((fill) => fill.id),
+        entryTradeIds: matched.usedIds,
+        entryMatched: matched.entryTime != null,
+      },
+    });
+  }
+
+  return out;
 }

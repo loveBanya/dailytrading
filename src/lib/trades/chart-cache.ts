@@ -140,8 +140,13 @@ export async function getOrFetchTradeChart(
     }
   }
 
-  const lookbackMs =
-    interval === "1" ? 12 * 60 * 60 * 1000 : 48 * 60 * 60 * 1000;
+  // duration 미상(진입=청산)이면 1분봉 12h로는 진입가를 못 잡는 경우가 많음 → 7일
+  const unknownHold = holdMin == null || holdMin <= 0;
+  const lookbackMs = unknownHold
+    ? 7 * 24 * 60 * 60 * 1000
+    : interval === "1"
+      ? 12 * 60 * 60 * 1000
+      : 48 * 60 * 60 * 1000;
   const start = exitMs - lookbackMs;
   const end = Math.min(Date.now(), exitMs + 3 * 60 * 60 * 1000);
   const exchange = trade.exchange as Exchange;

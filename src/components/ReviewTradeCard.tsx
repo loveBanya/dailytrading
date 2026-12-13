@@ -315,7 +315,8 @@ export function ReviewTradeCard({
           ["평균 청산가", `${formatPrice(exit)} ${quote}`],
           ["보유 시간", formatDuration(holdMin)],
           ["수수료", fee > 0 ? won(fee, fx) : "—"],
-          ["순손익", won(pnl, fx, true)],
+          ["실현손익", won(pnl, fx, true)],
+          ["순손익", won(pnl - fee, fx, true)],
         ].map(([label, value], i) => (
           <div key={label} className="bg-zinc-900 px-3 py-2.5">
             <p className="text-[11px] text-zinc-500">{label}</p>

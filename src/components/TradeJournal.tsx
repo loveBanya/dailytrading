@@ -12,6 +12,7 @@ import {
   type MonthlyStat,
   type OverallStats,
 } from "@/lib/stats/compute";
+import { readTradesCache, writeTradesCache } from "@/lib/trades/client-cache";
 import type { WalletOverview } from "@/lib/exchanges/wallet";
 import type { FearGreed, MarketTicker } from "@/lib/exchanges/market";
 import { SyncButton } from "./SyncButton";
@@ -203,6 +204,8 @@ export function TradeJournal() {
   const [tradesError, setTradesError] = useState<string | null>(null);
   const seenTradeIds = useRef<Set<string> | null>(null);
   const tradesLoadId = useRef(0);
+  const tradesRef = useRef<Trade[]>([]);
+  tradesRef.current = trades;
   const seenPositionKeys = useRef<Set<string> | null>(null);
   const [alertUnread, setAlertUnread] = useState(0);
   const [reviewFocus, setReviewFocus] = useState<{ id: string; nonce: number } | null>(
@@ -424,8 +427,24 @@ export function TradeJournal() {
   const [marketLoading, setMarketLoading] = useState(true);
   const [marketError, setMarketError] = useState<string | null>(null);
 
+  // IndexedDB 캐시로 먼저 그린 뒤, 네트워크는 뒤에서 갱신
+  useEffect(() => {
+    let cancel = false;
+    void readTradesCache().then((cached) => {
+      if (cancel || !cached?.trades.length) return;
+      if (tradesRef.current.length > 0) return;
+      setTrades(cached.trades);
+      setTradesLoading(false);
+      setStatsLoading(false);
+    });
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
   const loadTrades = useCallback(async () => {
-    setTradesLoading(true);
+    const silent = tradesRef.current.length > 0;
+    if (!silent) setTradesLoading(true);
     setTradesError(null);
     try {
       const res = await fetch("/api/trades?limit=200&sort=newest");
@@ -464,22 +483,27 @@ export function TradeJournal() {
       // 최근 200건을 먼저 보여 주고, 그 이전 기록은 뒤에서 이어 붙인다
       const loadId = ++tradesLoadId.current;
       const ids = new Set(list.map((t) => t.id));
+      let all = list;
       let page = list;
       while (page.length >= 200) {
         const before = page[page.length - 1]!.exit_time;
-        const res = await fetch(
+        const nextRes = await fetch(
           `/api/trades?limit=200&sort=newest&before=${encodeURIComponent(before)}`
         );
-        const data = (await res.json()) as { trades?: Trade[]; error?: string };
-        if (loadId !== tradesLoadId.current || data.error) return;
-        page = data.trades ?? [];
+        const nextData = (await nextRes.json()) as {
+          trades?: Trade[];
+          error?: string;
+        };
+        if (loadId !== tradesLoadId.current || nextData.error) return;
+        page = nextData.trades ?? [];
         const fresh = page.filter((t) => !ids.has(t.id));
         if (fresh.length === 0) break;
         for (const t of fresh) ids.add(t.id);
-        setTrades((prev) => {
-          const have = new Set(prev.map((t) => t.id));
-          return [...prev, ...fresh.filter((t) => !have.has(t.id))];
-        });
+        all = [...all, ...fresh];
+        setTrades(all);
+      }
+      if (loadId === tradesLoadId.current) {
+        void writeTradesCache(all);
       }
     } catch (err) {
       setTradesError(err instanceof Error ? err.message : "불러오기 실패");
@@ -489,7 +513,8 @@ export function TradeJournal() {
   }, []);
 
   const loadStats = useCallback(async () => {
-    setStatsLoading(true);
+    const silent = tradesRef.current.length > 0;
+    if (!silent) setStatsLoading(true);
     setStatsError(null);
     try {
       const res = await fetch("/api/stats");
@@ -611,9 +636,13 @@ export function TradeJournal() {
   const dbHint = isMissingTable(tradesError) || isMissingTable(statsError);
 
   function handleTradeUpdated(updated: Trade) {
-    setTrades((prev) =>
-      prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t))
-    );
+    setTrades((prev) => {
+      const next = prev.map((t) =>
+        t.id === updated.id ? { ...t, ...updated } : t
+      );
+      void writeTradesCache(next);
+      return next;
+    });
   }
 
   return (

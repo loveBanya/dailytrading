@@ -358,20 +358,42 @@ export function GoalsPanel({
   const daysLeft = daysLeftInclusive(today, deadline);
   const gap = Math.max(0, target - currentLive);
   const done = target > 0 && gap <= 0;
-  const canRate = current > 0 && target > current && spanDays > 0;
-  const gapForPlan = Math.max(0, target - current);
-  const flatDaily = spanDays > 0 ? gapForPlan / spanDays : gapForPlan;
-  const pathRate = canRate ? compoundDailyRate(current, target, spanDays) : 0;
-  const horizonDailyNeed = paceMode === "rate" ? current * pathRate : flatDaily;
+  // 기한 카드·오늘 필요액: 실제 잔고 기준
+  const canRate = current > 0 && target > current && daysLeft > 0;
+  const liveFlatDaily =
+    daysLeft > 0 ? Math.max(0, target - current) / daysLeft : Math.max(0, target - current);
+  const pathRate = canRate ? compoundDailyRate(current, target, daysLeft) : 0;
+  const horizonDailyNeed =
+    paceMode === "rate" ? current * pathRate : liveFlatDaily;
   const horizonProgress =
     target > 0 ? (currentLive / target) * 100 : currentLive > 0 ? 100 : 0;
+
+  // 세부목표(일·주·월 경로): 초기 시드 → 최종 목표 (시드 바꾸면 같이 바뀜)
+  const planBase = planSeed > 0 ? planSeed : current;
+  const canPlanRate =
+    planBase > 0 && target > planBase && spanDays > 0;
+  const planPathRate = canPlanRate
+    ? compoundDailyRate(planBase, target, spanDays)
+    : 0;
+  const planFlatDaily =
+    spanDays > 0 ? Math.max(0, target - planBase) / spanDays : 0;
 
   const monthCut = monthCutEarly;
   const stretchMonthShare = horizonMonthShare;
 
   const showMilestones =
-    spanOk && !done && (paceMode === "flat" ? spanDays > 0 : canRate);
-  const pathArgs = [start, deadline, today, current, paceMode, pathRate, flatDaily] as const;
+    spanOk &&
+    !done &&
+    (paceMode === "flat" ? spanDays > 0 && target > 0 : canPlanRate);
+  const pathArgs = [
+    start,
+    deadline,
+    today,
+    planBase,
+    paceMode,
+    planPathRate,
+    planFlatDaily,
+  ] as const;
   const milestones: Milestone[] = !showMilestones || !showPath
     ? []
     : paceTab === "day"
